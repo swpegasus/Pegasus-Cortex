@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <AssemblyName>PegasusCortex.Setup</AssemblyName>
     <RootNamespace>Pegasus.Cortex.Setup</RootNamespace>
@@ -16,8 +17,16 @@
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <Compile Include="..\..\tools\windows-installer\shared\RetainedWindowsPath.cs" Link="Shared\RetainedWindowsPath.cs" />
+    <Compile Include="..\..\tools\windows-installer\shared\RetainedBuildInputs.cs" Link="Shared\RetainedBuildInputs.cs" />
+    <Compile Include="..\..\tools\windows-installer\shared\OwnedBuildJob.cs" Link="Shared\OwnedBuildJob.cs" />
+    <Compile Include="..\..\tools\windows-installer\shared\OwnedBuildProcess.cs" Link="Shared\OwnedBuildProcess.cs" />
+    <Compile Include="..\..\tools\windows-installer\shared\PrivateBuildContext.cs" Link="Shared\PrivateBuildContext.cs" />
+    <Compile Include="..\..\tools\windows-installer\CortexBuildContextIdentity.cs" Link="Build\CortexBuildContextIdentity.cs" />
+    <Compile Include="..\..\third_party\SharedInstallerPublication\v1\Pegasus.DirectoryIdentity.cs" Link="Shared\Pegasus.DirectoryIdentity.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PegasusCortex.Setup.Tests" />
+    <InternalsVisibleTo Include="managed-verifier" />
   </ItemGroup>
 </Project>

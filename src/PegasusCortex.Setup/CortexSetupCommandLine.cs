@@ -22,7 +22,8 @@ internal sealed record CortexInstallPackageOptions(
     bool? CodexGuidance = null,
     string? CodexHome = null,
     CortexCodexFeatureAction? CodexRegisterAction = null,
-    CortexCodexFeatureAction? CodexGuidanceAction = null);
+    CortexCodexFeatureAction? CodexGuidanceAction = null,
+    string? CodexConnectionId = null);
 
 internal sealed record CortexCodexFeatureOptions(
     string PackageRoot,
@@ -30,10 +31,71 @@ internal sealed record CortexCodexFeatureOptions(
     CortexCodexFeature Feature,
     CortexCodexFeatureAction Action,
     string? CodexHome,
-    string? CodexAgentsPath);
+    string? CodexAgentsPath,
+    string? ConnectionId = null);
+
+internal sealed record CortexUserSessionStartupOptions(
+    string InstallRoot, bool Dashboard, string? PackageRoot, string? CodexHome);
+
+internal sealed record CortexCompleteSetupPreflightOptions(
+    string PackageRoot, string InstallRoot, string? CodexHome, string? ConnectionId);
 
 internal static class CortexSetupCommandLine
 {
+    public static CortexUserSessionStartupOptions ParseUserSessionStartup(string[] args)
+    {
+        if (args.Length < 3 || args[0] != "start-user-session" || args[1] != "--install-root")
+            throw new ArgumentException("Use start-user-session --install-root <root> [--dashboard | --complete-setup --package-root <root> [--codex-home <home>]].");
+        var installRoot = CortexCodexFileUpdate.RequireCanonical(args[2]);
+        var dashboard = false;
+        var complete = false;
+        string? package = null, home = null;
+        for (var index = 3; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--dashboard" when !dashboard: dashboard = true; break;
+                case "--complete-setup" when !complete: complete = true; break;
+                case "--package-root" when package is null && index + 1 < args.Length:
+                    package = CortexCodexFileUpdate.RequireCanonical(args[++index]); break;
+                case "--codex-home" when home is null && index + 1 < args.Length:
+                    home = CortexCodexFileUpdate.RequireCanonical(args[++index]); break;
+                default: throw new ArgumentException("The user-session startup option is unknown, repeated, or incomplete.");
+            }
+        }
+        if (complete != (package is not null) || home is not null && !complete || dashboard && complete)
+            throw new ArgumentException("Setup completion requires its original package root and cannot be combined with dashboard startup.");
+        return new(installRoot, dashboard, package, home);
+    }
+
+    public static CortexCompleteSetupPreflightOptions ParseCompleteSetupPreflight(string[] args)
+    {
+        if (args.Length < 4 || args[0] != "complete-setup-preflight")
+            throw new ArgumentException("The complete-setup-preflight command is incomplete.");
+        var package = CortexCodexFileUpdate.RequireCanonical(args[1]);
+        string? install = null, home = null, connection = null;
+        for (var index = 2; index < args.Length; index += 2)
+        {
+            if (index + 1 >= args.Length) throw new ArgumentException("The setup preflight option has no value.");
+            var value = args[index + 1];
+            switch (args[index])
+            {
+                case "--install-root" when install is null: install = CortexCodexFileUpdate.RequireCanonical(value); break;
+                case "--codex-home" when home is null: home = CortexCodexFileUpdate.RequireCanonical(value); break;
+                case "--connection" when connection is null: connection = RequireConnectionId(value); break;
+                default: throw new ArgumentException("The setup preflight option is unknown or repeated.");
+            }
+        }
+        return new(package, install ?? throw new ArgumentException("Setup preflight requires --install-root."), home, connection);
+    }
+
+    internal static string RequireConnectionId(string value)
+    {
+        if (!Pegasus.Cortex.Product.CortexMcpConnections.IsId(value))
+            throw new ArgumentException("The connection ID must be a canonical nonempty lowercase GuidN.");
+        return value;
+    }
+
     public static CortexInstallPackageOptions ParseInstallPackage(string[] args)
     {
         if (args.Length < 2 || !string.Equals(args[0], "install-package", StringComparison.Ordinal))
@@ -111,6 +173,7 @@ internal static class CortexSetupCommandLine
         string? installRoot = null;
         string? home = null;
         string? agents = null;
+        string? connection = null;
         CortexCodexFeature? feature = null;
         CortexCodexFeatureAction? action = null;
         var index = 2;
@@ -146,17 +209,23 @@ internal static class CortexSetupCommandLine
                 case "--codex-agents" when agents is null:
                     agents = value;
                     break;
+                case "--connection" when connection is null:
+                    connection = RequireConnectionId(value);
+                    break;
                 default:
                     throw new ArgumentException($"The setup option '{name}' is unknown or repeated.");
             }
         }
+        if (connection is not null && (feature != CortexCodexFeature.Registration || action != CortexCodexFeatureAction.Install))
+            throw new ArgumentException("A connection ID is valid only for registration install.");
         return new CortexCodexFeatureOptions(
             args[1],
             installRoot ?? throw new ArgumentException("The configure-codex-feature command requires --install-root."),
             feature ?? throw new ArgumentException("The configure-codex-feature command requires --feature."),
             action ?? throw new ArgumentException("The configure-codex-feature command requires --action."),
             home,
-            agents);
+            agents,
+            connection);
     }
 
     private static bool ParseBoolean(string option, string value) => value switch

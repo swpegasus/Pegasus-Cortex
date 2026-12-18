@@ -249,13 +249,17 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
     private static readonly HashSet<string> SystemReadOnly=new(StringComparer.Ordinal){"diag","stat","ls","rd","sha","net"};
     private sealed record TrayRoute(LocalPeer Peer,string PipeName,long Generation,MaintenanceHostIdentity? Identity=null);
     private readonly MaintenanceInitializationObservation _maintenanceInitialization;
+    private readonly Func<CortexResidentApplicationAuthority,bool,bool>? _residentApplicationAuthorization;
     private readonly OwnerAdminExecution? _ownerAdmin;private readonly string _ownerSid;private readonly Func<CortexMcpConnectionAuthority,bool,bool>? _connectionAuthorization;private readonly Func<LocalPeer,bool>? _ownerHostVerifier;private readonly RoutedJobStore _store;private readonly WorkspaceRegistry _workspaces;private readonly ApplicationCredentialRegistry? _applicationCredentials;private readonly SemaphoreSlim _fifo=new(1,1);private readonly SemaphoreSlim _drainGate=new(1,1);private readonly ConcurrentDictionary<string,TaskCompletionSource<OperationReceipt>> _waiters=new();private readonly ConcurrentDictionary<string,CancellationTokenSource> _jobCancellation=new();private readonly ConcurrentDictionary<string,OperationRequest> _ephemeralRequests=new();private readonly ConcurrentDictionary<string,OperationReceipt> _liveReceipts=new();private readonly ConcurrentDictionary<long,Task> _drains=new();private readonly bool _crashAfterTrayExecution;private readonly Func<LocalPeer,string,OperationRequest,CancellationToken,Task<OperationReceipt>>? _trayDispatch;private readonly Func<OperationRequest,CancellationToken,Task<OperationReceipt>>? _systemDispatch;private long _generation;private long _drainId;private volatile TrayRoute? _tray;
     public AuthenticatedServiceBroker(string stateRoot,string ownerSid,Func<CortexMcpConnectionAuthority,bool,bool>? connectionAuthorization,bool crashAfterTrayExecution=false):this(stateRoot,ownerSid,connectionAuthorization,crashAfterTrayExecution,null){}
-    internal AuthenticatedServiceBroker(string stateRoot,string ownerSid,Func<CortexMcpConnectionAuthority,bool,bool>? connectionAuthorization,bool crashAfterTrayExecution,Func<LocalPeer,string,OperationRequest,CancellationToken,Task<OperationReceipt>>? trayDispatch,Func<OperationRequest,CancellationToken,Task<OperationReceipt>>? systemDispatch=null,ApplicationCredentialRegistry? applicationCredentials=null,OwnerAdminExecution? ownerAdmin=null,IMaintenanceModeSource? maintenanceMode=null,MaintenanceInitializationObservation? maintenanceInitialization=null,ServiceExitAdmission? serviceExitAdmission=null,Func<LocalPeer,bool>? ownerHostVerifier=null){_ownerHostVerifier=ownerHostVerifier;_serviceExitAdmission=serviceExitAdmission??new ServiceExitAdmission();_maintenanceInitialization=maintenanceInitialization??MaintenanceInitializationObservation.Started;_maintenanceMode=maintenanceMode!;_ownerAdmin=ownerAdmin;_ownerSid=ownerSid;_connectionAuthorization=connectionAuthorization;_crashAfterTrayExecution=crashAfterTrayExecution;_trayDispatch=trayDispatch;_systemDispatch=systemDispatch;_applicationCredentials=applicationCredentials;Directory.CreateDirectory(stateRoot);_store=new RoutedJobStore(stateRoot,recover:false);_workspaces=new WorkspaceRegistry(new AgentOpsPaths(stateRoot));InitializeMaintenanceBroker(stateRoot);}
+    internal AuthenticatedServiceBroker(string stateRoot,string ownerSid,Func<CortexMcpConnectionAuthority,bool,bool>? connectionAuthorization,bool crashAfterTrayExecution,Func<LocalPeer,string,OperationRequest,CancellationToken,Task<OperationReceipt>>? trayDispatch,Func<OperationRequest,CancellationToken,Task<OperationReceipt>>? systemDispatch=null,ApplicationCredentialRegistry? applicationCredentials=null,OwnerAdminExecution? ownerAdmin=null,IMaintenanceModeSource? maintenanceMode=null,MaintenanceInitializationObservation? maintenanceInitialization=null,ServiceExitAdmission? serviceExitAdmission=null,Func<LocalPeer,bool>? ownerHostVerifier=null,Func<CortexResidentApplicationAuthority,bool,bool>? residentApplicationAuthorization=null){_residentApplicationAuthorization=residentApplicationAuthorization;_ownerHostVerifier=ownerHostVerifier;_serviceExitAdmission=serviceExitAdmission??new ServiceExitAdmission();_maintenanceInitialization=maintenanceInitialization??MaintenanceInitializationObservation.Started;_maintenanceMode=maintenanceMode!;_ownerAdmin=ownerAdmin;_ownerSid=ownerSid;_connectionAuthorization=connectionAuthorization;_crashAfterTrayExecution=crashAfterTrayExecution;_trayDispatch=trayDispatch;_systemDispatch=systemDispatch;_applicationCredentials=applicationCredentials;Directory.CreateDirectory(stateRoot);_store=new RoutedJobStore(stateRoot,recover:false);_workspaces=new WorkspaceRegistry(new AgentOpsPaths(stateRoot));InitializeMaintenanceBroker(stateRoot);}
     public async Task<OperationReceipt> HandleUserAsync(OperationRequest request,LocalPeer peer,CancellationToken ct)
     {
         if(request.Op.StartsWith('_'))return Fail(request,"private_operation");
         if(request.System)return Fail(request,"user_dispatch_required");
+        if(request.ConnectionAuthority is not null&&request.ApplicationAuthority is not null)return Fail(request,"auth");
+        if(request.ApplicationAuthority is { } application&&
+            (!IsAdmittedOwnerHost(peer)||!ApplicationIsCurrent(application,false)))return Fail(request,"auth");
         if(request.ConnectionAuthority is { } claimed&&
             (!IsAdmittedOwnerHost(peer)||!ConnectionIsCurrent(claimed,false)))return Fail(request,"auth");
         if(ProcessThreadOperations.IsRequest(request))return Fail(request,"user_dispatch_required");
@@ -303,9 +307,24 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
             catch (WindowsTaskContractException) { return Fail(request, "invalid"); }
         }
         if(request.Root is not null)return Fail(request,"root_codes_removed");
-        if(!request.System||request.ConnectionAuthority is not { } connection||!IsAdmittedOwnerHost(peer)||
-            !ConnectionIsCurrent(connection,true)||!SystemAllowed.Contains(request.Op))return Fail(request,"full_control_required");
-        var authorization=new ProtectedExecutionGrant(connection.ConnectionId,ProtectedAccessPolicy.Off,ProtectedAccessPolicy.Off);
+        if(!request.System||!IsAdmittedOwnerHost(peer)||!SystemAllowed.Contains(request.Op)||
+            (request.ConnectionAuthority is null)==(request.ApplicationAuthority is null))return Fail(request,"full_control_required");
+        string authorityId;
+        if(request.ConnectionAuthority is { } connection)
+        {
+            if(!ConnectionIsCurrent(connection,true))return Fail(request,"full_control_required");
+            authorityId=connection.ConnectionId;
+        }
+        else
+        {
+            var application=request.ApplicationAuthority!;
+            if(!ApplicationIsCurrent(application,true))return Fail(request,"full_control_required");
+            authorityId=application.ScopeId;
+        }
+        var authorization=new ProtectedExecutionGrant(authorityId,ProtectedAccessPolicy.Off,ProtectedAccessPolicy.Off);
+        bool AuthorityIsCurrent()=>request.ConnectionAuthority is { } currentConnection
+            ?ConnectionIsCurrent(currentConnection,true)
+            :request.ApplicationAuthority is { } currentApplication&&ApplicationIsCurrent(currentApplication,true);
         request=request with{Root=null,PathRoots=null,Arg=request.Arg.Where(x=>x.Key is not("root" or "stdin")&&!x.Key.StartsWith("env",StringComparison.Ordinal)).ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)};
         if(!ProtectedAccessRules.AllowsApplication(authorization,peer.ApplicationPath))return Fail(request,"root_app_denied");
         if (request.Op == "windows_task")
@@ -352,7 +371,7 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
             if(_ownerAdmin is null)return Fail(request,"admin_capability_unavailable");
             if(request.Arg.GetValueOrDefault("op")!="run")
             {
-                var result=await _ownerAdmin.HandleAsync(request,peer,authorization,ct,()=>ConnectionIsCurrent(connection,true));
+                var result=await _ownerAdmin.HandleAsync(request,peer,authorization,ct,AuthorityIsCurrent);
                 if(!MaintenanceClosed()){ResumeRouterRecovery();ScheduleDrain();}
                 return result;
             }
@@ -361,10 +380,10 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
             await _fifo.WaitAsync(ct);
             try
             {
-                if(!ConnectionIsCurrent(connection,true))return Fail(request,"connection_revoked");
+                if(!AuthorityIsCurrent())return Fail(request,"full_control_required");
                 if(!_ownerAdmin.HasOriginalRid(request.Rid)&&_store.FirstUnresolvedMutation(_ownerSid) is{} original)
                     return Fail(request,"admin_reconciliation_required") with{Data=new Dictionary<string,object?>{{"original_jid",original.Jid},{"original_rid",original.Rid},{"original_state",original.State},{"owner","broker"}}};
-                return await _ownerAdmin.HandleAsync(request,peer,authorization,ct,()=>ConnectionIsCurrent(connection,true));
+                return await _ownerAdmin.HandleAsync(request,peer,authorization,ct,AuthorityIsCurrent);
             }
             finally{_fifo.Release();}
         }
@@ -396,7 +415,7 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
     }
     internal async Task<OperationReceipt> HandleApplicationAsync(OperationRequest request,CancellationToken ct)
     {
-        if(request.Op.StartsWith('_')||request.ConnectionAuthority is not null)return Fail(request,"private_operation");
+        if(request.Op.StartsWith('_')||request.ConnectionAuthority is not null||request.ApplicationAuthority is not null)return Fail(request,"private_operation");
         if(ProcessThreadOperations.IsRequest(request))return Fail(request,"auth");
         if(request.Op is "registry" or "certificate" or "windows_service" or "windows_task" or "installed_program" or "connection_profile" or "windows_device" or "windows_network" or "windows_account")return Fail(request,"auth");
         if(!_serviceExitAdmission.TryEnter(out var serviceAdmission))return Fail(request,"service_exiting");
@@ -506,6 +525,10 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
                 // Also fence old queued entries created before this admission rule.
                 if(job.Request!.Op.StartsWith('_'))
                     inner=Fail(job.Request!,"private_operation");
+                else if(job.Request!.ConnectionAuthority is not null&&job.Request.ApplicationAuthority is not null)
+                    inner=Fail(job.Request!,"auth");
+                else if(job.Request!.ApplicationAuthority is { } application&&!ApplicationIsCurrent(application,systemContext))
+                    inner=Fail(job.Request!,"resident_application_revoked");
                 else if(job.Request!.ConnectionAuthority is { } connection&&!ConnectionIsCurrent(connection,systemContext))
                     inner=Fail(job.Request!,"connection_revoked");
                 else if(AdminFences(job.Request!)){_store.Release(job);return SignalCurrent(job.Receipt.Jid);}
@@ -582,6 +605,12 @@ public sealed partial class AuthenticatedServiceBroker:IAsyncDisposable
     private bool AdminFences(OperationRequest request)=>MaintenanceRequestPolicy.IsMutation(request)&&(MaintenanceClosed()||_ownerAdmin?.BlockingJob() is not null);
     private static bool IsTerminal(string state)=>state is "done" or "failed" or "canceled" or "recovery_required" or "attention";
     private bool IsOwner(LocalPeer peer)=>peer.Session>0&&StringComparer.Ordinal.Equals(peer.Sid,_ownerSid);
+    private bool ApplicationIsCurrent(CortexResidentApplicationAuthority authority,bool fullControl)
+    {
+        if(!StringComparer.Ordinal.Equals(authority.OwnerSid,_ownerSid))return false;
+        try{return _residentApplicationAuthorization?.Invoke(authority,fullControl)==true;}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or CryptographicException or JsonException or InvalidDataException){return false;}
+    }
     private bool ConnectionIsCurrent(CortexMcpConnectionAuthority authority,bool fullControl)
     {
         try{return _connectionAuthorization?.Invoke(authority,fullControl)==true;}

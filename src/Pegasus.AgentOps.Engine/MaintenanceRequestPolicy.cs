@@ -29,14 +29,14 @@ internal static class MaintenanceRequestPolicy
             "windows_account" => !WindowsAccountOperationContract.IsReadOnly(action),
             "connection_profile" => !ConnectionProfileOperationContract.IsReadOnly(action),
             "service" => action != "status",
-            "job" => (action ?? "ls") is not ("ls" or "stat" or "log" or "wait"),
+            "job" => (action ?? "ls") is not ("ls" or "stat" or "log" or "wait" or "evidence_export"),
             "feedback" => action is not ("ls" or "get" or "export"),
             "tool" => action != "ls",
             "recipe" => action is not ("ls" or "get"),
             "ui" => action is not ("status" or "find" or "window" or "control"),
             "nsis" => action != "status",
             "app" => action is not ("status" or "inventory"),
-            "terminal" => action is not ("list" or "status" or "read" or "recall" or "input_status" or "screen"),
+            "terminal" => action is not ("list" or "status" or "read" or "recall" or "input_status" or "receipt" or "screen"),
             "queue" => action is not ("stat" or "status" or "ls"),
             "root" or "application_access" => action is not ("stat" or "status" or "ls" or "validate"),
             "admin" => action is not ("stat" or "status" or "interval" or "validate"),
@@ -54,7 +54,7 @@ internal static class MaintenanceRequestPolicy
         "path" or "lines" or "disk" or "rd" or "read_lines" or "sha" or "diag" or "help" or "encoding_inspect" or
         "zip_list" or "zip_test" or "7z_list" or "7z_test" or "proc_ls" or "proc_inspect" or "proc_wait" or "proc_tree" or "proc_threads" or
         "windows_service_list" or "windows_service_read" or "installed_program_list" or "installed_program_read" or "windows_device_list" or "windows_device_read" or "windows_network_list" or "windows_network_read" or "net_list" or "service_status" or "job_ls" or "job_stat" or "job_log" or "job_wait" or
-        "feedback_ls" or "feedback_get" or "feedback_export" or "tool_ls" or "recipe_ls" or "recipe_get" or
+        "job_evidence_export" or "feedback_ls" or "feedback_get" or "feedback_export" or "tool_ls" or "recipe_ls" or "recipe_get" or
         "ui_status" or "ui_find" or "ui_window" or "ui_control" or "nsis_status" or "app_status" or "app_inventory" or
         "registry_inspect" or "registry_browse" or "registry_read" or
         "certificate_inspect" or "certificate_export_public" or "certificate_verify" or "certificate_store_list" or

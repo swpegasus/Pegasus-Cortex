@@ -683,34 +683,268 @@ internal sealed class RecipeRegistryPage : RegistryPage
     }
 }
 
-internal sealed class ApplicationAccessPage : RegistryPage
+internal sealed class ApplicationAccessPage : UserControl
 {
-    public ApplicationAccessPage() : base(
-        "Application credentials are issued and rotated directly between signed Windows services. This page shows only public identity and state; Revoke never exposes credential material.",
-        allowAdd:false,allowEdit:false,removeText:"Revoke") { }
-
-    protected override string Operation => "application_access";
-
-    protected override IReadOnlyList<RegistryItem> ReadItems(OperationReceipt receipt)
+    private readonly Func<Pegasus.Cortex.Product.CortexResidentApplicationStore?> _read;
+    private readonly Func<string,long,bool,CancellationToken,Task<CortexResidentApplicationControlResult>> _revoke;
+    private readonly Action<string> _clipboard;
+    private readonly Func<Pegasus.Cortex.Product.CortexResidentApplicationGrant,bool,bool> _confirm;
+    private readonly Func<Control> _headlessPage;
+    private readonly bool _autoLoad;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, AccessibleName = "Application access modes" };
+    private readonly TabPage _desktop = new("Resident desktop");
+    private readonly TabPage _headless = new("Headless service");
+    private readonly DataGridView _grid = new()
     {
-        var data=DataElement(receipt,"applications");if(data.ValueKind!=JsonValueKind.Array)return [];
-        return data.EnumerateArray().Select(value=>
+        AccessibleName = "Resident desktop approvals", Dock = DockStyle.Fill, ReadOnly = true,
+        AutoGenerateColumns = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+        AllowUserToResizeRows = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+        RowHeadersVisible = false, MinimumSize = new Size(0, 150), EditMode = DataGridViewEditMode.EditProgrammatically
+    };
+    private readonly TextBox _scope = new()
+        { AccessibleName = "Full resident application scope ID", ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly Label _details = ResidentLabel("Resident application identity", "Select a resident desktop approval.");
+    private readonly Label _status = ResidentLabel("Resident application status", "Resident desktop approvals have not been read.");
+    private readonly Button _refresh = ResidentButton("Refresh resident approvals");
+    private readonly Button _copy = ResidentButton("Copy full scope ID");
+    private readonly Button _revokeFull = ResidentButton("Revoke Full control");
+    private readonly Button _revokeAll = ResidentButton("Revoke all access");
+    private bool _constructed, _initialReadAttempted, _reading, _busy, _observed, _requiresRefresh, _disposed, _headlessCreated;
+    private long _epoch;
+
+    internal ApplicationAccessPage(Func<Pegasus.Cortex.Product.CortexResidentApplicationStore?>? read = null,
+        Func<string,long,bool,CancellationToken,Task<CortexResidentApplicationControlResult>>? revoke = null,
+        Action<string>? clipboard = null,
+        Func<Pegasus.Cortex.Product.CortexResidentApplicationGrant,bool,bool>? confirm = null,
+        Action<Control>? theme = null, bool autoLoad = true, Func<Control>? headlessPage = null)
+    {
+        _read = read ?? CortexResidentApplicationControl.Read;
+        _revoke = revoke ?? CortexResidentApplicationControl.RevokeAsync;
+        _clipboard = clipboard ?? Clipboard.SetText;
+        _confirm = confirm ?? ((grant, fullOnly) => MessageBox.Show(this,
+            (fullOnly ? "Revoke Full control for this Cerebral desktop approval? Ordinary access will remain approved." :
+                "Revoke all access for this Cerebral desktop approval?") + "\n\nScope: " + grant.Request.ScopeId +
+                "\nAlready admitted work is not undone. Windows approval is required.",
+            "Revoke resident application access", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK);
+        _headlessPage = headlessPage ?? (() => new HeadlessServiceApplicationsPage());
+        _autoLoad = autoLoad;
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12) };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var row = 0; row < 6; row++) body.RowStyles.Add(new RowStyle(
+            row == 2 ? SizeType.Percent : SizeType.AutoSize, row == 2 ? 100 : 0));
+        body.Controls.Add(ResidentLabel("Resident application guidance",
+            "Cerebral desktop approval belongs to the signed-in user's enrolled Worker. Ordinary tools use the user session " +
+            "without either Windows service. The optional Cortex service is used only for protected System work. " +
+            "These approvals are separate from MCP connections and headless service credentials. Saved approval is not proof of a live connection."), 0, 0);
+        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top };
+        actions.Controls.AddRange([_refresh, _revokeFull, _revokeAll]);
+        body.Controls.Add(actions, 0, 1);
+        foreach (var column in new[] { ("Access", 27f), ("Full control", 17f), ("Scope ID", 56f) })
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = column.Item1, HeaderText = column.Item1,
+                ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = column.Item2 });
+        body.Controls.Add(_grid, 0, 2);
+        var scope = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2 };
+        scope.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        scope.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        scope.Controls.Add(_scope, 0, 0); scope.Controls.Add(_copy, 1, 0);
+        body.Controls.Add(scope, 0, 3); body.Controls.Add(_details, 0, 4); body.Controls.Add(_status, 0, 5);
+        _desktop.Controls.Add(body);
+        _headless.Controls.Add(ResidentLabel("Headless service guidance",
+            "Open this tab to inspect legacy service-to-service credentials. The optional service route is not needed for resident desktop approvals."));
+        _tabs.TabPages.AddRange([_desktop, _headless]);
+        Controls.Add(_tabs);
+        (theme ?? CortexTheme.Apply)(this);
+        _tabs.SelectedIndexChanged += (_, _) =>
         {
-            var id=value.GetProperty("applicationId").GetString()??"(unknown)";
-            return new RegistryItem(id,new Dictionary<string,string>
+            if (!_constructed || _disposed || _tabs.SelectedTab != _headless || _headlessCreated) return;
+            try
             {
-                ["Application"] = value.TryGetProperty("label",out var label)?label.GetString()??id:id,
-                ["Identifier"] = id,
-                ["State"] = value.GetProperty("state").GetString()??"unknown",
-                ["Credential ID"] = value.TryGetProperty("credentialId",out var credential)&&credential.ValueKind==JsonValueKind.String?credential.GetString()??string.Empty:string.Empty,
-                ["Generation"] = value.TryGetProperty("generation",out var generation)&&generation.ValueKind==JsonValueKind.Number?generation.GetInt64().ToString(CultureInfo.InvariantCulture):string.Empty
-            });
-        }).ToArray();
+                var page = _headlessPage();
+                page.Dock = DockStyle.Fill;
+                _headless.Controls.Clear(); _headless.Controls.Add(page); _headlessCreated = true;
+            }
+            catch (Exception error)
+            {
+                _headless.Controls.Clear();
+                _headless.Controls.Add(ResidentLabel("Headless service unavailable", "Headless service view is unavailable: " + error.GetType().Name + "."));
+            }
+        };
+        _refresh.Click += (_, _) => Reload();
+        _revokeFull.Click += async (_, _) => await RevokeAsync(true);
+        _revokeAll.Click += async (_, _) => await RevokeAsync(false);
+        _copy.Click += (_, _) => CopyScope();
+        _grid.SelectionChanged += (_, _) => { if (!_reading) UpdateSelection(); };
+        SizeChanged += (_, _) =>
+        {
+            _details.MaximumSize = _status.MaximumSize = new Size(Math.Max(180, ClientSize.Width - 48), 0);
+        };
+        _constructed = true;
+        UpdateButtons();
+        if (_autoLoad && IsHandleCreated) Reload();
     }
 
-    protected override Task<bool> ShowAddOrReplaceAsync(RegistryItem? selected)=>Task.FromResult(false);
-    protected override IReadOnlyDictionary<string,string> RemoveArguments(RegistryItem selected)=>
-        new Dictionary<string,string>{{"op","revoke"},{"application_id",selected.Name}};
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (_constructed && _autoLoad && !_initialReadAttempted && !_disposed) Reload();
+    }
+
+    internal void Reload()
+    {
+        if (_busy || _reading || _disposed || Disposing) return;
+        _initialReadAttempted = true;
+        var selected = Selected?.Request.ScopeId;
+        var epoch = ++_epoch;
+        _reading = true;
+        ClearObservation("Reading resident desktop approvals…");
+        try
+        {
+            var store = _read();
+            if (_disposed || IsDisposed || Disposing || epoch != _epoch) return;
+            if (store is not null) Pegasus.Cortex.Product.CortexResidentApplications.Validate(store);
+            var grants = store?.Applications.ToArray() ?? [];
+            foreach (var grant in grants.OrderBy(item => item.Request.ScopeId, StringComparer.Ordinal))
+            {
+                var index = _grid.Rows.Add(grant.Enabled ? "Active ordinary access" : "Revoked",
+                    grant.FullControl ? "Granted" : "Off", grant.Request.ScopeId);
+                _grid.Rows[index].Tag = grant;
+                if (grant.Request.ScopeId == selected) _grid.CurrentCell = _grid.Rows[index].Cells[0];
+            }
+            if (_grid.Rows.Count > 0 && _grid.CurrentCell is null) _grid.CurrentCell = _grid.Rows[0].Cells[0];
+            _observed = true; _requiresRefresh = false;
+            _status.Text = store is null || grants.Length == 0
+                ? "No resident desktop approval is saved. Request approval from Cerebral's desktop connection; this page does not enable access."
+                : "Read " + grants.Length.ToString(CultureInfo.InvariantCulture) + " resident desktop approval(s). These are saved grants, not live connection status.";
+        }
+        catch (Exception error)
+        {
+            if (!_disposed && !Disposing && epoch == _epoch)
+                ClearObservation("Resident desktop approvals are unavailable: " + error.GetType().Name + ". Refresh before another action.");
+        }
+        finally
+        {
+            _reading = false;
+            if (!_disposed && !Disposing && epoch == _epoch) UpdateSelection();
+        }
+    }
+
+    internal async Task RevokeAsync(bool fullControlOnly)
+    {
+        var grant = Selected;
+        if (!CanChange || grant is not { Enabled: true } || fullControlOnly && !grant.FullControl || grant.Revision == long.MaxValue) return;
+        bool confirmed;
+        try { confirmed = _confirm(grant, fullControlOnly); }
+        catch (Exception error) { _status.Text = "Revocation was not requested: " + error.GetType().Name + "."; return; }
+        if (!confirmed || _disposed || Disposing) return;
+        var epoch = ++_epoch;
+        _busy = true;
+        ClearObservation("Revocation is pending. Current approval state is unconfirmed; no further action will be sent until Refresh.");
+        UpdateButtons();
+        CortexResidentApplicationControlResult result;
+        try { result = await _revoke(grant.Request.ScopeId, grant.Revision, fullControlOnly, _lifetime.Token); }
+        catch (Exception error)
+        { result = new(false, "Revocation was not confirmed: " + error.GetType().Name + ". Refresh before another action."); }
+        if (_disposed || IsDisposed || Disposing || epoch != _epoch) return;
+        _busy = false;
+        // The helper confirms its own exact readback. Do not poll or invent a
+        // replacement registry snapshot; only an explicit Refresh reads again.
+        _status.Text = result.Confirmed
+            ? "Revocation confirmed. Refresh to read the current resident desktop approvals. Already admitted work is not undone."
+            : result.Error ?? "Revocation was not confirmed. Refresh before another action.";
+        UpdateButtons();
+    }
+
+    private Pegasus.Cortex.Product.CortexResidentApplicationGrant? Selected =>
+        _grid.CurrentRow?.Tag as Pegasus.Cortex.Product.CortexResidentApplicationGrant;
+    private bool CanChange => _observed && !_requiresRefresh && !_busy && !_reading && !_disposed && !Disposing;
+
+    private void ClearObservation(string message)
+    {
+        _observed = false; _requiresRefresh = true;
+        _grid.Rows.Clear(); _scope.Clear();
+        _details.Text = "No current resident desktop approval is selected.";
+        _status.Text = message;
+    }
+
+    private void UpdateSelection()
+    {
+        if (_disposed || Disposing) return;
+        var grant = Selected;
+        _scope.Text = grant?.Request.ScopeId ?? string.Empty;
+        _details.Text = grant is null ? "No current resident desktop approval is selected." :
+            "Saved access: " + (grant.Enabled ? grant.FullControl ? "ordinary access and Full control" : "ordinary access; Full control off" : "revoked") +
+            "\r\nOwner: " + grant.Request.OwnerSid + "\r\nBinding: " + grant.Request.BindingId +
+            "\r\nScope: " + grant.Request.ScopeId + "\r\nCredential generation: " + grant.CredentialGeneration +
+            "\r\nApproval revision: " + grant.Revision.ToString(CultureInfo.InvariantCulture);
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        if (_disposed || Disposing) return;
+        var grant = Selected;
+        _refresh.Enabled = !_busy && !_reading;
+        _grid.Enabled = !_busy && !_reading;
+        _copy.Enabled = _observed && !_busy && grant is not null;
+        _revokeAll.Enabled = CanChange && grant is { Enabled: true } && grant.Revision < long.MaxValue;
+        _revokeFull.Enabled = CanChange && grant is { Enabled: true, FullControl: true } && grant.Revision < long.MaxValue;
+    }
+
+    private void CopyScope()
+    {
+        if (!_copy.Enabled || Selected is not { } grant) return;
+        try { _clipboard(grant.Request.ScopeId); _status.Text = "Full public scope ID copied."; }
+        catch (Exception error) { _status.Text = "Scope ID could not be copied: " + error.GetType().Name + "."; }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true; ++_epoch;
+            try { _lifetime.Cancel(); }
+            finally { _lifetime.Dispose(); }
+        }
+        base.Dispose(disposing);
+    }
+
+    private static Label ResidentLabel(string accessibleName, string text = "") => new()
+    {
+        AccessibleName = accessibleName, Text = text, AutoSize = true, MaximumSize = new Size(850, 0),
+        Margin = new Padding(0, 4, 0, 6), UseMnemonic = false
+    };
+    private static Button ResidentButton(string text) => new() { Text = text, AccessibleName = text, AutoSize = true };
+
+    // Preserve the original v1 route and presentation separately. It is created
+    // only when explicitly selected, never as a prerequisite of a desktop read.
+    private sealed class HeadlessServiceApplicationsPage : RegistryPage
+    {
+        public HeadlessServiceApplicationsPage() : base(
+            "Headless service credentials are issued and rotated directly between signed Windows services. This legacy view shows only public identity and state; Revoke never exposes credential material.",
+            allowAdd:false,allowEdit:false,removeText:"Revoke") { }
+
+        protected override string Operation => "application_access";
+        protected override IReadOnlyList<RegistryItem> ReadItems(OperationReceipt receipt)
+        {
+            var data=DataElement(receipt,"applications");if(data.ValueKind!=JsonValueKind.Array)return [];
+            return data.EnumerateArray().Select(value=>
+            {
+                var id=value.GetProperty("applicationId").GetString()??"(unknown)";
+                return new RegistryItem(id,new Dictionary<string,string>
+                {
+                    ["Application"] = value.TryGetProperty("label",out var label)?label.GetString()??id:id,
+                    ["Identifier"] = id,
+                    ["State"] = value.GetProperty("state").GetString()??"unknown",
+                    ["Credential ID"] = value.TryGetProperty("credentialId",out var credential)&&credential.ValueKind==JsonValueKind.String?credential.GetString()??string.Empty:string.Empty,
+                    ["Generation"] = value.TryGetProperty("generation",out var generation)&&generation.ValueKind==JsonValueKind.Number?generation.GetInt64().ToString(CultureInfo.InvariantCulture):string.Empty
+                });
+            }).ToArray();
+        }
+        protected override Task<bool> ShowAddOrReplaceAsync(RegistryItem? selected)=>Task.FromResult(false);
+        protected override IReadOnlyDictionary<string,string> RemoveArguments(RegistryItem selected)=>
+            new Dictionary<string,string>{{"op","revoke"},{"application_id",selected.Name}};
+    }
 }
 
 internal static class JsonOptions

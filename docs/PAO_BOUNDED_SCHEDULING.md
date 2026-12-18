@@ -140,6 +140,61 @@ work when its client disconnects.
 
 ## Recovery and cleanup
 
+### Safe single-job evidence export
+
+The typed `job_evidence_export` action (`pao job evidence_export <jid>`) observes
+one original JID through the admitted ordinary owner host. Optional
+`expected_rid`, `expected_seq` and `expected_source` select an exact original RID,
+positive Int64 sequence encoded as canonical decimal **text**, and lowercase
+32-hex source incarnation. These pins are separate from the observer's `rid`.
+No System, workspace, store path, deferred execution or routed fallback is
+accepted. It rechecks current application/connection authority before the read,
+bypasses historical caller-RID replay, creates no observer job row and does not
+pump recovery or cleanup. Cancellation ends observation without replay.
+
+`JobEvidenceExportV1` uses schema `pegasus.pao.job-evidence-export/1`. The entire
+serialized DTO is at most 4096 UTF-8 bytes, including its escaped
+`canonicalProjectionJson` string; transport wrappers are outside this DTO bound.
+`detail=true`, structured MCP output and CLI JSON output do not broaden the
+allowlist. The projection excludes arbitrary Data, submission/arguments, paths,
+stdout/stderr, Detail, free-form failure text and transcripts. Only recognized
+operation/error/execution/retry labels are copied; omitted labels are explicit.
+Original outcome, partial state, pending/declared uncertainty, pruning/discard
+and unprotected retention remain distinct. After pruning, lost uncertainty
+metadata is `unavailable_after_prune`, never inferred resolved. A missing row is
+a negative observation with no fabricated receipt, RID or sequence; it cannot
+distinguish deletion, expiry or never existing. Unavailable/invalid source,
+identity mismatch and oversize results carry no verified projection or hash.
+
+Only admitted ordinary-owner startup, while holding the existing `owner.lock`,
+may atomically establish the singleton `job_evidence_identity_v1` metadata and
+database `user_version=1` from a previously uninitialized marker0/absent table.
+An existing jobs ledger is labelled `owner_adopted`: identity was established
+now and does not attest its historical origin. A fresh ledger is
+`owner_initialized`. Generic store construction and export reads never seed or
+repair identity. Missing/corrupt initialized metadata or an unsupported version
+disables export without regenerating identity, overwriting a version, changing
+receipt bytes/JIDs/RIDs/sequences or preventing ordinary host operation. This
+startup migration requires a separately authorized activation; source fixtures
+do not constitute installed acceptance.
+
+The incarnation identifies a **logical database**. Relocation/restart preserves
+it; copying or restoring a database also copies it. It is not a signature,
+authenticated OS principal, unique physical-file/host generation, anti-clone or
+anti-rollback proof. `currentReceiptSha256` hashes the exact current stored
+receipt UTF-8 bytes. `originalReceiptSha256` is present only for a valid retained
+pre-prune marker, labelled `stored_preprune_marker`; neither original bytes nor
+external effects are verified by that marker. The safe projection digest is:
+
+`lowercasehex(SHA256(UTF8("pegasus.pao.job-evidence.projection.v1") || 0x00 || UTF8(canonicalProjectionJson)))`.
+
+There is one fixed-order canonical writer with explicit nulls, default JSON
+escaping, canonical decimal sequence text and seven-fraction UTC timestamps.
+Consumers hash the supplied exact text; they need not reserialize it. Digest
+validation establishes projection-byte consistency, not source authority or a
+verified durable downstream copy. `retention=none` grants no source lease/pin,
+expiry guarantee or ACK. Compaction/deletion policies below remain unchanged.
+
 Completed history uses soft age/size cleanup: a completion-triggered pass examines
 at most 256 oldest sequence entries, expires known-terminal history older than
 30 days, and uses a 64 MiB used-page or 10,000 completed-row trigger to prune

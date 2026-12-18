@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Pegasus.AgentOps.Engine;
 using Pegasus.Cortex.Mcp.Protocol;
 using Pegasus.Cortex.Mcp.V2;
+using Pegasus.Cortex.Core.V2;
 using Pegasus.Cortex.Contracts.V2;
 using Pegasus.Cortex.Product;
 
@@ -27,6 +28,15 @@ internal sealed class CortexUnifiedMcpApplication(
         return new(scoped, new ConnectionExecution(execution, authority, requireCurrent), assets);
     }
 
+    internal CortexUnifiedMcpApplication WithJobEvidenceBoundary(ICortexJobEvidenceBoundary boundary) =>
+        new(cortex is CortexV2McpApplication v2 ? v2.WithJobEvidenceBoundary(boundary) : cortex, execution, assets);
+
+    internal void RequireJobEvidenceCurrent(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (execution is ConnectionExecution connection) connection.RequireJobEvidenceCurrent(cancellationToken);
+    }
+
     private sealed class ConnectionExecution(IOperationDispatcher inner, CortexMcpConnectionAuthority authority,
         Func<bool,bool> requireCurrent) : IOperationDispatcher
     {
@@ -34,13 +44,19 @@ internal sealed class CortexUnifiedMcpApplication(
             Pegasus.AgentOps.Protocol.OperationRequest request,CancellationToken token=default)
         {
             token.ThrowIfCancellationRequested();
-            if(request.Root is not null || request.ConnectionAuthority is not null || !requireCurrent(request.System))
+            if(request.Root is not null || request.ConnectionAuthority is not null || request.ApplicationAuthority is not null || !requireCurrent(request.System))
                 return Task.FromResult(new Pegasus.AgentOps.Protocol.OperationReceipt(false,Guid.NewGuid().ToString("N"),
                     request.Rid??Guid.NewGuid().ToString("N"),"failed",
                     Pegasus.AgentOps.Protocol.OperationNames.Public(request),
                     request.Root is not null?"root_codes_removed":request.System?"full_control_required":"connection_revoked"));
             return inner.DispatchAsync(request with { ConnectionAuthority=authority },token);
         }
+        internal void RequireJobEvidenceCurrent(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!requireCurrent(false)) throw new UnauthorizedAccessException("connection_revoked");
+        }
+
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask; // Borrowed resident dispatcher.
     }
 

@@ -21,17 +21,22 @@ archives, processes, diagnostics, registered PowerShell, and invocation of the
 installed Cortex executable. Continue to use the direct Cortex MCP tools for
 semantic Cortex task and knowledge operations.
 
-When the live PAO schema advertises `output`, request `output=agent` for ordinary
-reads and concise receipts. Success starts with `OK <jid>` and includes only the
-operation result data; `read_lines` returns one receipt-bearing excerpt header
-and source lines. Failure starts with `FAIL <jid> <code>` and is bounded to
-execution/retry facts, a known field and bound, at most four privacy-filtered
-diagnostics, the next action, and truthful detail/log availability. Keep the
-receipt in working context so a later `job_log` does not repeat an already read
-record. A RID appears only when reconciliation or replay needs it. Use
-`output=structured` for machine consumers, full retained evidence, or exact edit
-metadata. Omission preserves the legacy wire contract; do not send the new
-field to older installed schemas.
+Use the live operation help before composing a request. Send only allowed fields,
+including every required field; an example is a shape template, not proof that its
+paths, registered tools or process identities exist. Keep `arg` entries separate,
+timeouts in seconds and JSON booleans typed. A `ws` value is a registered alias;
+use an admitted `cwd` for a working-directory path instead of treating that path
+as an alias. Do not combine `ws` and `cwd` on Git operations.
+
+When advertised, omitted `output` or `output=agent` returns useful results without
+routine receipt headers. A completed success need not include `OK <jid>`.
+`read_lines` returns source text; accepted/running work retains its JID. Failures,
+partial outcomes and truncation retain actionable execution/retry evidence and
+detail/log availability. Keep the needed JID when follow-up is required, and use
+`job_log` for omitted output rather than rerunning the operation. Use
+`output=structured` for the complete machine receipt or exact edit metadata;
+selected `detail=true` requests retained detail. CLI `--json` is unchanged. An
+older installed schema can differ, so inspect its actual contract first.
 
 When advertised, `app_start`/`app_status`/`app_stop` manage a registered User-mode
 application independently of the short request. Reuse its returned `aid`; stop
@@ -41,13 +46,15 @@ These operations do not elevate, expose output streams, or replace ordinary
 bounded `run`. A missing user host is not permission to detach through a shell.
 
 When advertised, `service_status`/`service_start`/`service_stop`/
-`service_restart` are a root-authorized System route for the exact
-`PegasusCerebral` Windows service only. Status returns its state and, while
+`service_restart` are a System route for the exact
+`PegasusCerebral` Windows service only, requiring explicit `system=true` and this
+connection's active Full control approval. Status returns its state and, while
 running, its PID and canonical UTC process-start identity. Stop and restart
 require that exact observed identity; start requires `expect=stopped`; all
 mutations use a 1-120 second timeout. Never substitute another service,
-executable path, command string, or Cortex's own service. Root material is
-transient authorization input and must not be retained in a receipt or record.
+executable path, command string, or Cortex's own service. No root code is supplied;
+a System intent alone does not grant authority. Credentials and authorization
+material never belong in arguments, receipts or records.
 
 For an installed Cortex CLI invocation, use a verified registered tool
 configuration, pass arguments separately, set an admitted working directory
@@ -81,6 +88,11 @@ loopback by default and belongs to the existing admitted Cortex owner lifecycle.
 Each chat attaches its own logical session; it does not launch a separate adapter.
 Verify the configured endpoint, selected owner and live contract when diagnosing
 availability. A saved URL alone does not prove a ready listener or Codex adoption.
+
+For a fresh computer, follow the product's [connection setup guide](https://github.com/swpegasus/Pegasus-Cortex/blob/main/docs/MCP_CONNECTION_SETUP.md):
+the selected HTTPS owner, matching certificate trust, approved local connection,
+and generated private-header helper are separate prerequisites. A source skill
+or URL-only registration does not complete that setup.
 
 This plugin supplies skills and guidance only. It declares no MCP server and
 does not register another HTTP connection, launch a host, create a listener or

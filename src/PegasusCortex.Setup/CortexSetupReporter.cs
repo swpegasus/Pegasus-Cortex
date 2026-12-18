@@ -100,7 +100,9 @@ public sealed class CortexSetupReporter
         Exception cause,
         string remedy)
     {
-        Stage(stage ?? "setup", "failed", $"{error}: {cause.GetType().Name}");
+        var windowsError = (cause as System.ComponentModel.Win32Exception)?.NativeErrorCode;
+        Stage(stage ?? "setup", "failed", $"{error}: {cause.GetType().Name}" +
+            (windowsError is { } code ? $"; win32={code}" : string.Empty));
         var cleanup = CortexWindowsProductRegistration.CleanupFailures(cause);
         foreach (var failure in cleanup)
             Stage("registration-cleanup", "failed", $"step={failure.Stage}; cause={failure.Cause}; win32={failure.Win32}");
@@ -121,6 +123,7 @@ public sealed class CortexSetupReporter
             stage,
             target,
             cause = cause.GetType().Name,
+            win32 = windowsError,
             diagnostic = OneLine(cause.Message, 512),
             cleanup,
             programCleanup = obsolete is null ? null : new

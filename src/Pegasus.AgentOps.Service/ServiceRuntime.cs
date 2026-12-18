@@ -344,6 +344,9 @@ internal static class ServiceRuntime
         bool ConnectionIsCurrent(CortexMcpConnectionAuthority authority,bool full) =>
             !configuration.IsFixture&&Pegasus.Cortex.Product.CortexMcpConnections.Find(
                 Pegasus.Cortex.Product.CortexMcpConnections.ReadForInstallRoot(installedRoot),authority,full) is not null;
+        bool ApplicationIsCurrent(CortexResidentApplicationAuthority authority,bool full) =>
+            !configuration.IsFixture&&StringComparer.Ordinal.Equals(authority.OwnerSid,configuration.OwnerSid)&&
+            CortexResidentApplications.Find(CortexResidentApplications.ReadForInstallRoot(installedRoot),authority,full) is not null;
         await using var systemEngine=new AgentOpsEngine(
             Path.Combine(configuration.StateRoot,"system-direct"),
             pathNormalizer:null,
@@ -351,7 +354,7 @@ internal static class ServiceRuntime
             bundledNsis:null,
             enableUserApplications:false,
             systemTools:new AgentOpsSystemToolBindings(applicationSevenZip),maintenanceMode:maintenanceMode,
-            connectionAuthorization:ConnectionIsCurrent);
+            connectionAuthorization:ConnectionIsCurrent,applicationAuthorization:ApplicationIsCurrent);
         if (!configuration.IsFixture) systemEngine.BindSystemWindowsTasks(configuration.OwnerSid);
         var applicationCredentials=new ApplicationCredentialRegistry(configuration.StateRoot);
         // Optional owner-admin capability fails closed without changing ordinary execution.
@@ -366,7 +369,7 @@ internal static class ServiceRuntime
         catch(Exception ex)when(ex is AgentOpsException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or Microsoft.Data.Sqlite.SqliteException)
         { maintenanceInitialization=maintenanceInitialization.Failed(ex);ServiceStartupTrace.Write(configuration.StateRoot,"owner-admin","unavailable."+(ex is AgentOpsException failure?failure.Code:ex.GetType().Name)); }
         using var ownerAdminLifetime=ownerAdmin;
-        await using var broker=new AuthenticatedServiceBroker(configuration.StateRoot,configuration.OwnerSid,ConnectionIsCurrent,crashAfterTray,null,(request,ct)=>systemEngine.ExecuteAuthenticatedFrozenDirectAsync(request,ct),applicationCredentials,ownerAdmin,maintenanceMode,maintenanceInitialization);
+        await using var broker=new AuthenticatedServiceBroker(configuration.StateRoot,configuration.OwnerSid,ConnectionIsCurrent,crashAfterTray,null,(request,ct)=>systemEngine.ExecuteAuthenticatedFrozenDirectAsync(request,ct),applicationCredentials,ownerAdmin,maintenanceMode,maintenanceInitialization,residentApplicationAuthorization:ApplicationIsCurrent);
         broker.SetServiceExitProbe(systemEngine.InspectExitIssueAsync,
             ResolveServiceExitHostExecutable(configuration),stopApplication);
         // HTTPS belongs to this service only when the persisted startup owner

@@ -102,7 +102,9 @@ internal static class UserHostStartup
         var engine = new AgentOpsEngine(layout.UserExecutionDirectory, null, false, null, true, null,
             maintenanceMode: maintenance, userHostAdmission: admission,
             connectionAuthorization:(authority,full)=>Pegasus.Cortex.Product.CortexMcpConnections.Find(
-                Pegasus.Cortex.Product.CortexMcpConnections.ReadForInstallRoot(layout.InstallRoot),authority,full) is not null);
+                Pegasus.Cortex.Product.CortexMcpConnections.ReadForInstallRoot(layout.InstallRoot),authority,full) is not null,
+            applicationAuthorization:(authority,full)=>Pegasus.Cortex.Product.CortexResidentApplications.Find(
+                Pegasus.Cortex.Product.CortexResidentApplications.ReadForInstallRoot(layout.InstallRoot),authority,full) is not null);
         try
         {
             if (OperatingSystem.IsWindows())

@@ -20,12 +20,12 @@ public static class CortexV2McpContract
 
     public static JsonArray ListTools() =>
     [
-        Tool("cortex_status", "Local status, including optional personal-profile availability when managed.", EmptySchema(), readOnly: true),
+        Tool("cortex_status", "Status; optional profile availability.", EmptySchema(), readOnly: true),
         Tool("cortex_namespaces", "List namespaces.", NamespacesSchema(), readOnly: true),
-        Tool("cortex_start", "Bounded task brief in explicit spaces. Default compact; detailed adds full preview metadata. Unavailable personal profile omits knowledge.user; reports effective spaces.", StartSchema(), readOnly: true),
-        Tool("cortex_search", "Compact search in explicit spaces; knowledge composes geometrically before exact reads. Unavailable personal profile omits knowledge.user; restart stale personal-sensitive cursors.", SearchSchema(), readOnly: true),
-        Tool("cortex_read", "Read one or up to eight exact full records.", ReadSchema(), readOnly: true),
-        Tool("cortex_task", "Manage tasks.", TaskSchema(), readOnly: false),
+        Tool("cortex_start", "Task brief; detailed adds metadata. Unavailable personal profile omits knowledge.user; inspect effectiveNamespaces.", StartSchema(), readOnly: true),
+        Tool("cortex_search", "Search explicit namespaces; compose knowledge before exact read. Unavailable profile omits knowledge.user; restart stale personal cursors.", SearchSchema(), readOnly: true),
+        Tool("cortex_read", "Read 1-8 exact full records.", ReadSchema(), readOnly: true),
+        Tool("cortex_task", "Manage tasks and retain safe owner evidence.", TaskSchema(), readOnly: false),
         Tool("cortex_knowledge", "Manage knowledge.", KnowledgeSchema(), readOnly: false),
         Tool("cortex_finish", "Commit finish.", FinishSchema(), readOnly: false)
     ];
@@ -137,8 +137,155 @@ public static class CortexV2McpContract
         ["limit"] = Integer(1, CortexV2Limits.MaximumPageSize, CortexV2Limits.DefaultPageSize),
         ["maxUtf8Bytes"] = CompactBudget(),
         ["phaseId"] = Identifier(),
-        ["checkpointSubject"] = String(CortexV2Limits.MaximumCheckpointSubjectCharacters)
+        ["checkpointSubject"] = String(CortexV2Limits.MaximumCheckpointSubjectCharacters),
+        ["workflow"] = TaskWorkflowDefinitionSchema(),
+        ["participantTaskId"] = DeclaredTaskParticipant(),
+        ["attemptId"] = Identifier(),
+        ["submission"] = TaskSubmissionSchema(),
+        ["review"] = TaskReviewSchema(),
+        ["beforeTaskId"] = Identifier(),
+        ["afterSiblingTaskId"] = Identifier(),
+        ["selection"] = TaskSelectionSchema(),
+        ["checkpoint"] = ObjectSchema(new JsonObject
+        {
+            ["kind"] = Enum<CortexProgressCheckpointKindV2>(),
+            ["label"] = String(CortexProgressLimitsV2.MaximumLabelCharacters),
+            ["note"] = String(CortexProgressLimitsV2.MaximumNoteCharacters, 0)
+        }, ["kind", "label"]),
+        ["baseline"] = ObjectSchema(new JsonObject
+        {
+            ["namespace"] = Namespace(),
+            ["recordType"] = new JsonObject { ["type"] = "string", ["const"] = "knowledge" },
+            ["recordId"] = Identifier(),
+            ["revision"] = Integer(1, long.MaxValue)
+        }, ["namespace", "recordType", "recordId", "revision"]),
+        ["snapshotCursor"] = String(CortexProgressLimitsV2.MaximumSnapshotCursorCharacters),
+        ["evidenceId"] = Identifier(),
+        ["jobEvidenceSelector"] = TaskJobEvidenceSelectorSchema()
     }, ["namespace", "action"]);
+
+    private static JsonObject TaskJobEvidenceSelectorSchema()
+    {
+        JsonObject OwnerId()
+        {
+            var value = String(CortexRetainedJobEvidenceLimitsV2.MaximumSelectorIdentifierCharacters);
+            value["pattern"] = "^[A-Za-z0-9._:-]+$";
+            return value;
+        }
+        var sequence = String(CortexRetainedJobEvidenceLimitsV2.MaximumSequenceCharacters);
+        sequence["pattern"] = "^[1-9][0-9]{0,18}$";
+        sequence["description"] = "Positive ASCII Int64 text; max 9223372036854775807.";
+        var incarnation = String(32, 32);
+        incarnation["pattern"] = "^(?!0{32}$)[0-9a-f]{32}$";
+        return ObjectSchema(new JsonObject
+        {
+            ["jid"] = OwnerId(), ["expectedRid"] = OwnerId(),
+            ["expectedSequence"] = sequence, ["expectedSourceIncarnation"] = incarnation
+        }, ["jid"]);
+    }
+
+    private static JsonObject TaskSelectionSchema()
+    {
+        var schema = ObjectSchema(new JsonObject
+        {
+            ["projectId"] = Identifier(),
+            ["plan"] = WorkflowTaskCoordinateSchema(),
+            ["parentTaskId"] = Identifier()
+        }, ["projectId", "plan"]);
+        schema["description"] = "Exact plan; claimNext atomic, optional subtree; omit taskId/expectedRevision. Capture/progress: no subtree. No dispatch authority.";
+        return schema;
+    }
+
+    private static JsonObject TaskWorkflowDefinitionSchema()
+    {
+        var schema = ObjectSchema(new JsonObject
+        {
+            ["projectId"] = Identifier(),
+            ["planTaskId"] = Identifier(),
+            ["coordinatorTaskId"] = DeclaredTaskParticipant(),
+            ["kind"] = Enum<CortexTaskWorkflowKindV2>(),
+            ["acceptanceCriteria"] = String(CortexTaskWorkflowLimitsV2.MaximumAcceptanceCriteriaCharacters),
+            ["parentTaskId"] = Identifier(),
+            ["order"] = Integer(long.MinValue, long.MaxValue),
+            ["required"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+        }, ["projectId", "planTaskId", "coordinatorTaskId", "kind", "acceptanceCriteria"]);
+        schema["description"] = "Stable IDs/order are not dependencies; declarations grant no authority.";
+        return schema;
+    }
+
+    private static JsonObject WorkflowTaskCoordinateSchema() => ObjectSchema(new JsonObject
+    {
+        ["namespace"] = Namespace(),
+        ["recordType"] = new JsonObject { ["type"] = "string", ["const"] = "task" },
+        ["recordId"] = Identifier(),
+        ["revision"] = Integer(1, long.MaxValue)
+    }, ["namespace", "recordType", "recordId", "revision"]);
+
+    private static JsonObject TaskSubmissionSchema() => ObjectSchema(new JsonObject
+    {
+        ["fullTask"] = WorkflowTaskCoordinateSchema(),
+        ["attemptId"] = Identifier(),
+        ["summary"] = String(CortexV2Limits.MaximumEvidenceCharacters),
+        ["evidence"] = new JsonObject
+        {
+            ["type"] = "array",
+            ["minItems"] = 1,
+            ["maxItems"] = CortexTaskWorkflowLimitsV2.MaximumEvidence,
+            ["items"] = TaskEvidenceSchema()
+        }
+    }, ["fullTask", "attemptId", "summary", "evidence"]);
+
+    private static JsonObject TaskEvidenceSchema()
+    {
+        var availability = Enum<CortexTaskEvidenceAvailabilityV2>();
+        availability["description"] = "Declared availability; not copy, receipt, outcome or effect verification.";
+        return ObjectSchema(new JsonObject
+        {
+            ["evidenceId"] = Identifier(),
+            ["task"] = WorkflowTaskCoordinateSchema(),
+            ["attemptId"] = Identifier(),
+            ["source"] = Identifier(),
+            ["summary"] = String(CortexTaskWorkflowLimitsV2.MaximumEvidenceSummaryCharacters),
+            ["availability"] = availability,
+            ["receiptId"] = Identifier(),
+            ["jobId"] = Identifier(),
+            ["location"] = String(CortexTaskWorkflowLimitsV2.MaximumEvidenceLocationCharacters),
+            ["sha256"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["minLength"] = 64,
+                ["maxLength"] = 64,
+                ["pattern"] = "^[a-fA-F0-9]{64}$"
+            },
+            ["pinned"] = new JsonObject { ["type"] = "boolean", ["default"] = false,
+                ["description"] = "Cortex relevance, not PAO retention." },
+            ["retainedCopy"] = RetainedCopyCoordinateSchema()
+        }, ["evidenceId", "task", "attemptId", "source", "summary", "availability"]);
+    }
+
+    private static JsonObject RetainedCopyCoordinateSchema()
+    {
+        var value = WorkflowTaskCoordinateSchema();
+        value["properties"]!["recordType"]!["const"] = "knowledge";
+        value["properties"]!["revision"] = new JsonObject { ["type"] = "integer", ["const"] = 1 };
+        value["description"] = "Copy fidelity; sha256=projection digest.";
+        return value;
+    }
+
+    private static JsonObject TaskReviewSchema() => ObjectSchema(new JsonObject
+    {
+        ["submission"] = WorkflowTaskCoordinateSchema(),
+        ["attemptId"] = Identifier(),
+        ["note"] = String(CortexV2Limits.MaximumReasonCharacters),
+        ["verifiedEvidenceIds"] = IdentifierArray(CortexTaskWorkflowLimitsV2.MaximumEvidence)
+    }, ["submission", "attemptId", "note"]);
+
+    private static JsonObject DeclaredTaskParticipant()
+    {
+        var value = Identifier();
+        value["description"] = "Declared task; no identity, dispatch or execution authority.";
+        return value;
+    }
 
     private static JsonObject KnowledgeSchema() => ObjectSchema(new JsonObject
     {
@@ -210,14 +357,14 @@ public static class CortexV2McpContract
     private static JsonObject DeclaredParticipant()
     {
         var value = Identifier();
-        value["description"] = "Caller-declared label; host source separate.";
+        value["description"] = "Declared label; not host identity.";
         return value;
     }
 
     private static JsonObject DeclaredSource()
     {
         var value = Enum<CortexProvenanceSourceV2>();
-        value["description"] = "Caller-declared category; host source separate.";
+        value["description"] = "Declared category; host distinct.";
         return value;
     }
 

@@ -1,5 +1,5 @@
 Cortex R2 optional endpoint selection: frozen source and diagnostic handoff
-Task 01a12d3b-79fa-7582-aa10-461ab3506979; phase r2-geometry-ranking.
+Phase: r2-geometry-ranking.
 
 Disposition
 Implemented and engineering-qualified as an optional, default-OFF pure selector.
@@ -129,7 +129,7 @@ read back by 04:35:24 (1529 seconds from batch start, within 1800).
 Later final documentation/hash bookkeeping is separate, with no new study run.
 
 Handoff paths
-Source root: C:\CodexProjects\Pegasus Cortex
+Source root: the Cortex source checkout.
 New implementation:
 src\PegasusCortex.Core\Knowledge\Geometry\CortexKnowledgeEndpointSelection.cs
 New harness:

@@ -157,11 +157,22 @@ public sealed partial class FileCortexV2Store
         return RequireResponseBudget(Result(), command.MaxUtf8Bytes);
     }
 
+    private static void RequireMutableFileKnowledge(CortexKnowledgeV2 record)
+    {
+        if (record.RetainedJobEvidence is not null)
+            throw new CortexTaskWorkflowExceptionV2("workflow_retained_evidence_immutable",
+                "Retained job evidence is immutable; the File provider cannot revise, supersede or archive it.");
+        if (record.ProgressBaseline is not null)
+            throw new CortexTaskWorkflowExceptionV2("workflow_progress_marker_immutable",
+                "A progress marker is immutable; the File provider cannot revise, supersede or archive it.");
+    }
+
     private static CortexKnowledgeV2 MutateKnowledge(
         CortexKnowledgeV2 current,
         CortexKnowledgeCommandV2 command,
         DateTimeOffset now)
     {
+        RequireMutableFileKnowledge(current);
         if (current.State == CortexKnowledgeStateV2.Archived)
             throw new InvalidOperationException("An archived Cortex knowledge record cannot be mutated.");
         var record = current with

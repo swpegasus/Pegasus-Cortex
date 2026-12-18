@@ -139,7 +139,7 @@ public sealed class RoutingDispatcher:IOperationDispatcher
         if (request.Op == "admin" && !request.System) return new(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),"failed",OperationNames.Public(request),"full_control_required");
         if (request.System)
         {
-            if(request.ConnectionAuthority is null)return new(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),"failed",OperationNames.Public(request),"full_control_required");
+            if((request.ConnectionAuthority is null)==(request.ApplicationAuthority is null))return new(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),"failed",OperationNames.Public(request),"full_control_required");
             return await _system.DispatchAsync(request, cancellationToken);
         }
         if(request.Op=="root")return new(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),"failed","root","root_codes_removed");

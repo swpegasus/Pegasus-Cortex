@@ -77,7 +77,18 @@ public enum CortexTaskActionV2
     Archive,
     DependencyAdd,
     DependencyRemove,
-    History
+    History,
+    ConfigureWorkflow,
+    Submit,
+    ReviewAccept,
+    ReviewChanges,
+    Recover,
+    AuthorizeIndependent,
+    Move,
+    ClaimNext,
+    CaptureCheckpoint,
+    ProgressSince,
+    RetainJobEvidence
 }
 
 public enum CortexTaskStatusV2
@@ -97,7 +108,8 @@ public enum CortexKnowledgeActionV2
     Revise,
     Supersede,
     Archive,
-    Analyze
+    Analyze,
+    ReleaseJobEvidence
 }
 
 public enum CortexKnowledgeKindV2
@@ -318,7 +330,8 @@ public sealed record CortexReadResultV2(
     CortexRecordTypeV2 RecordType,
     string RecordId,
     long Revision,
-    object? Record);
+    object? Record,
+    CortexRetainedJobEvidenceAckV2? RetainedEvidence = null);
 
 public sealed record CortexRecordCoordinateV2(
     string Namespace,
@@ -333,7 +346,8 @@ public sealed record CortexReadBatchRequestV2(
 
 public sealed record CortexReadBatchItemV2(
     CortexRecordCoordinateV2 Coordinate,
-    object Record);
+    object Record,
+    CortexRetainedJobEvidenceAckV2? RetainedEvidence = null);
 
 public sealed record CortexReadBatchResultV2(
     IReadOnlyList<string> EffectiveNamespaces,
@@ -356,7 +370,8 @@ public sealed record CortexTaskV2(
     DateTimeOffset? ArchivedAtUtc,
     CortexProvenanceV2 Provenance,
     string? PhaseId = null,
-    string? CheckpointSubject = null)
+    string? CheckpointSubject = null,
+    CortexTaskWorkflowV2? Workflow = null)
 {
     public string ParticipantIdentityKind => "declared-label";
 }
@@ -373,7 +388,8 @@ public sealed record CortexTaskSummaryV2(
     string? BlockedReason,
     string? PhaseId = null,
     string? CheckpointSubject = null,
-    CortexInvocationSourceV2? VerifiedSource = null)
+    CortexInvocationSourceV2? VerifiedSource = null,
+    CortexTaskWorkflowSummaryV2? Workflow = null)
 {
     public string ParticipantIdentityKind => "declared-label";
 }
@@ -412,7 +428,20 @@ public sealed record CortexTaskCommandV2(
     int Limit = CortexV2Limits.DefaultPageSize,
     int MaxUtf8Bytes = CortexV2Limits.DefaultResponseUtf8Bytes,
     string? PhaseId = null,
-    string? CheckpointSubject = null)
+    string? CheckpointSubject = null,
+    CortexTaskWorkflowDefinitionV2? Workflow = null,
+    string? ParticipantTaskId = null,
+    string? AttemptId = null,
+    CortexTaskSubmissionInputV2? Submission = null,
+    CortexTaskReviewInputV2? Review = null,
+    string? BeforeTaskId = null,
+    string? AfterSiblingTaskId = null,
+    CortexTaskClaimNextInputV2? Selection = null,
+    CortexProgressCheckpointInputV2? Checkpoint = null,
+    CortexRecordCoordinateV2? Baseline = null,
+    string? SnapshotCursor = null,
+    CortexJobEvidenceSelectorV2? JobEvidenceSelector = null,
+    string? EvidenceId = null)
 {
     [JsonIgnore]
     public CortexProvenanceV2? EffectiveProvenance { get; init; }
@@ -424,7 +453,11 @@ public sealed record CortexTaskResultV2(
     CortexTaskSummaryV2? Task,
     IReadOnlyList<CortexTaskSummaryV2> Items,
     IReadOnlyList<CortexTaskHistoryEventV2>? History,
-    string? NextCursor);
+    string? NextCursor,
+    CortexProgressBaselineReceiptV2? ProgressBaseline = null,
+    CortexProgressReportV2? Progress = null,
+    CortexTaskNotAppliedV2? Rejection = null,
+    CortexRetainedJobEvidenceAckV2? RetainedEvidence = null);
 
 public sealed record CortexKnowledgeV2(
     string Namespace,
@@ -440,7 +473,9 @@ public sealed record CortexKnowledgeV2(
     string? SupersededByRecordId,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    DateTimeOffset? ArchivedAtUtc);
+    DateTimeOffset? ArchivedAtUtc,
+    CortexProgressBaselineV2? ProgressBaseline = null,
+    CortexRetainedJobEvidenceV2? RetainedJobEvidence = null);
 
 public sealed record CortexKnowledgeCommandV2(
     string Namespace,
@@ -467,7 +502,8 @@ public sealed record CortexKnowledgeResultV2(
     IReadOnlyList<string> EffectiveNamespaces,
     string Disposition,
     CortexKnowledgeReceiptV2? Record,
-    CortexConsolidationAnalysisV2? Analysis = null);
+    CortexConsolidationAnalysisV2? Analysis = null,
+    CortexRetainedEvidenceReleaseReceiptV2? RetainedEvidenceRelease = null);
 
 public sealed record CortexConsolidationSuggestionV2(
     string Reason,

@@ -17,8 +17,10 @@ feed, an installed Cortex instance, or access to a live Cortex service.
    not kill them to manufacture an update window. Codex may remain open for a
    core-only update, while selected Codex file changes have their own closure check.
 4. Run `PegasusCortexInstaller.exe` and review the normal Windows approval and
-   wizard choices. Service, publisher trust and Codex integration are separate
-   explicit options, not prerequisites silently enabled by core setup.
+   wizard choices. Publisher trust and Codex integration are separate explicit
+   options, not prerequisites silently enabled by core setup. The optional
+   execution service is installed separately through Cortex's service controls;
+   the current NSIS wizard has no service-install section.
 5. After setup, launch Cortex from its Start Menu shortcut. Setup keeps runtime
    stopped and preserves existing startup choices. Configure the optional shared
    endpoint through [MCP setup](CORTEX_SHARED_MCP.md), then verify a real client
@@ -30,10 +32,15 @@ SDK, a source checkout, global AutoIt, NSIS or release signing private keys.
 Local terminals additionally require the registered PowerShell 7 x64 MSI
 installation described in the [terminal guide](PAO_LOCAL_TERMINALS.md).
 
-Use the wizard's explicit choices for optional service, trust and client
-integration. Publisher trust and the certificates used for MCP HTTPS are
+Use the wizard's explicit choices for publisher trust and client integration,
+and the separate service controls when privileged execution is needed.
+Publisher trust and the certificates used for MCP HTTPS are
 separate configuration concerns. Do not copy another machine's private keys,
 certificate-store references or user data to make a new installation work.
+
+The `2.2026.11.28.22.54.A` signed distribution includes an opt-in
+[native completion flow and bounded installation diagnostic wrapper](FRESH_MACHINE_SETUP.md).
+These selectors are not retrofitted into older downloaded executables.
 
 ## Prerequisites for a source build
 

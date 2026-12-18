@@ -152,13 +152,13 @@ Exit 2: driver admission, pure-check, root or report failure.
 Actual execution roots and repeat contract
 -----------------------------------------
 Keep build, fixture and report roots separate. Actual build artifacts root:
-C:\CodexProjects\Pegasus Cortex\artifacts\build\current\gdiag-79fa
+<Cortex checkout>\artifacts\build\current\gdiag-79fa
 Actual retained fixture/report parent:
-C:\CodexProjects\Pegasus Cortex\artifacts\validation\gdiag-79fa
+<Cortex checkout>\artifacts\validation\gdiag-79fa
 
 ON arguments actually passed separately to the admitted built console Main:
---fixture-root C:\CodexProjects\Pegasus Cortex\artifacts\validation\gdiag-79fa\fx-on
---report-root C:\CodexProjects\Pegasus Cortex\artifacts\validation\gdiag-79fa\rp-on
+--fixture-root <Cortex checkout>\artifacts\validation\gdiag-79fa\fx-on
+--report-root <Cortex checkout>\artifacts\validation\gdiag-79fa\rp-on
 --geometry-diagnostics
 
 The actual OFF run omitted --geometry-diagnostics and used separate new fx-off/rp-off

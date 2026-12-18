@@ -8,20 +8,36 @@ try
 {
 if (args is ["install-execution-service", "--install-root", var serviceInstallRoot])
 {
-    var receipt = CortexOptionalServiceOperation.Install(serviceInstallRoot);
+    setupReporter = setupReporter.PersistForElevatedRegisteredOperation(serviceInstallRoot);
+    var receipt = CortexOptionalServiceOperation.Install(serviceInstallRoot,
+        (stage, status) => setupReporter.Stage(stage, status));
     Console.WriteLine(JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     return 0;
 }
 
 if (args.Length > 0 && args[0] == "start-user-session")
 {
-    if (args.Length is not (3 or 4) || args[1] != "--install-root" ||
-        args.Length == 4 && args[3] != "--dashboard")
-        throw new ArgumentException("Use start-user-session --install-root <root> [--dashboard].");
-    setupReporter = setupReporter.PersistForElevatedRegisteredOperation(args[2]);
+    var request = CortexSetupCommandLine.ParseUserSessionStartup(args);
+    setupReporter = setupReporter.PersistForElevatedRegisteredOperation(request.InstallRoot);
     setupReporter.Stage("user-session", "starting");
-    var receipt = CortexUserSessionStartup.Start(args[2], dashboard: args.Length == 4);
+    if (request.PackageRoot is not null)
+    {
+        var completion = CortexUserSessionStartup.StartCompletion(request.InstallRoot, request.PackageRoot, request.CodexHome);
+        setupReporter.Stage("user-session", "completion-pending");
+        Console.WriteLine(JsonSerializer.Serialize(completion, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        return 0;
+    }
+    var receipt = CortexUserSessionStartup.Start(request.InstallRoot, dashboard: request.Dashboard);
     setupReporter.Stage("user-session", "ready");
+    Console.WriteLine(JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    return 0;
+}
+
+if (args.Length > 0 && args[0] == "complete-setup-preflight")
+{
+    // Read-only admission must precede first-run certificate/credential effects.
+    // Keep the console-only reporter; this command creates no diagnostic files.
+    var receipt = CortexCodexFeatureOperation.Preflight(CortexSetupCommandLine.ParseCompleteSetupPreflight(args));
     Console.WriteLine(JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     return 0;
 }
@@ -429,6 +445,7 @@ catch (Exception exception)
         op = args.FirstOrDefault() ?? "",
         err = error,
         cause = cause.GetType().Name,
+        win32 = (cause as System.ComponentModel.Win32Exception)?.NativeErrorCode,
         stage = failureStage,
         target = stageException?.Target,
         diagnostic = cause.Message.Replace('\r', ' ').Replace('\n', ' ').Trim() is var message && message.Length <= 512 ? message : message[..512],

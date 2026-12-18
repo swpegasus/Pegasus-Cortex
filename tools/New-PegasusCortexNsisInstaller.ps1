@@ -11,6 +11,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Do not allow the prior adjacent-payload producer to create a public installer
+# while its protected native successor remains incomplete and unqualified.
+throw 'Cortex installer production is held: the protected installer bootstrap is incomplete and not yet qualified.'
 . (Join-Path $PSScriptRoot 'CortexBuildWorkspace.ps1')
 
 function Get-Sha256 {
@@ -54,6 +57,13 @@ if ($reparse.Count -ne 0) { throw 'The product package contains a reparse point.
 
 $productVerification = & (Join-Path $root 'tools\signing\Test-PegasusSignedPackage.ps1') `
     -PackageRoot $product -Role product -ReleaseVersion $releaseVersion
+if (-not $productVerification.Valid -or
+    [string]$productVerification.RootThumbprint -ine 'C5A084A372E3FD021A91C3B8A17F4C0F14C0A8CB' -or
+    [string]$productVerification.PublisherThumbprint -ine '6AE355621D021F7189D9511488DB4A8CB6240F12' -or
+    $RootThumbprint -ine [string]$productVerification.RootThumbprint -or
+    $PublisherThumbprint -ine [string]$productVerification.PublisherThumbprint) {
+    throw 'The product and requested signer must match the pinned Cortex publisher and root.'
+}
 $productManifest = Join-Path $product 'package-manifest.json'
 $productSignature = Join-Path $product 'package-manifest.p7s'
 
@@ -68,46 +78,25 @@ if ($product -eq $output -or $product.StartsWith($output + '\', [StringCompariso
     throw 'Installer output must be separate from its admitted product input.'
 }
 if($CreateOnly -and (Test-Path -LiteralPath $output)){throw "Create-only installer output already exists: '$output'. Retain it for review."}
-$workspace=if($CreateOnly){Enter-CortexBuildWorkspace -ProjectRoot $root -CreateOnlyName ('pao-maintenance-installer-'+$releaseVersion)}else{Enter-CortexBuildWorkspace -ProjectRoot $root}
+$staging = Assert-CortexBuildPath -Path (Join-Path $releaseBoundary '.cortex-installer-staging') -Boundary $releaseBoundary
+if ($staging -eq $output -or $output.StartsWith($staging + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $staging.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $staging -eq $product -or $product.StartsWith($staging + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $staging.StartsWith($product + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'The owned installer staging directory must be separate from the product and public output.'
+}
+$workspace=if($CreateOnly){Enter-CortexBuildWorkspace -ProjectRoot $root -CreateOnlyName ('pao-maintenance-installer-'+$releaseVersion)}else{Enter-CortexBuildWorkspace -ProjectRoot $root -PreserveExisting}
 try {
-if($CreateOnly){New-Item -ItemType Directory -Path $output -ErrorAction Stop|Out-Null}else{Reset-CortexBuildDirectory -Path $output -Boundary $releaseBoundary}
+if (Test-Path -LiteralPath $staging) { throw 'An earlier installer staging directory exists; inspect it before cleanup.' }
+New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
 $work = $workspace.Path
-$package = $output
-$sourcePath = Join-Path $work 'PegasusCortexInstaller.nsi'
+$package = $staging
 $installerPath = Join-Path $package 'PegasusCortexInstaller.exe'
-Import-Module (Join-Path $PSScriptRoot 'windows-installer\PegasusWindowsInstaller.psm1') -Force
-$definition = Read-PegasusInstallerDefinition -Path (Join-Path $root 'deploy\x64\windows-installer.json')
-$definition.releaseVersion = $releaseVersion
-$definition.fileVersion = $fileVersion
-$definition.launchPath = 'PegasusCortex.exe'
-$script = New-PegasusWindowsInstallerSource -Definition $definition -ProductDirectory $product `
-    -OutputExecutable $installerPath -PublisherThumbprint $PublisherThumbprint -Provider $Provider
-[IO.File]::WriteAllText($sourcePath, $script, [Text.UTF8Encoding]::new($false))
-
-$compiler = Join-Path $product 'tools\nsis\3.12\Bin\makensis.exe'
-if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
-    throw 'The admitted product package omits its product-local NSIS compiler.'
-}
-$compileResult = $null
-$maximumAttempts=if($CreateOnly){1}else{2}
-for ($attempt = 1; $attempt -le $maximumAttempts; $attempt++) {
-    $compileResult = Invoke-CortexBuildProcess `
-        -Executable $compiler `
-        -Arguments @('/V3', '/WX', '/NOCONFIG', '/OUTPUTCHARSET', 'UTF8', $sourcePath) `
-        -WorkingDirectory $work `
-        -TimeoutSeconds 1800
-    if ($compileResult.ExitCode -eq 0 -and (Test-Path -LiteralPath $installerPath -PathType Leaf)) { break }
-    if($CreateOnly){throw "The create-only NSIS compile failed; partial installer and original workspace are retained."}
-    if (Test-Path -LiteralPath $installerPath) {
-        Remove-Item -LiteralPath $installerPath -Force -ErrorAction Stop
-    }
-    if ($attempt -eq 2) {
-        $details = Get-CortexBuildProcessOutputTail -Text ($compileResult.StandardOutput + "`n" + $compileResult.StandardError)
-        if (-not [string]::IsNullOrWhiteSpace($details)) { $details = "`n$details" }
-        throw "The product-local NSIS compiler failed twice; final code $($compileResult.ExitCode).$details"
-    }
-    Write-Host "The product-local NSIS compiler did not produce the installer; retrying once in the isolated build workspace."
-}
+# Only the private native assembly path may supply the public entry. It has
+# its own fixed qualification hold as well; never fall back to legacy NSIS.
+& (Join-Path $root 'tools\windows-installer\Build-CortexPrivateBootstrap.ps1') `
+    -ProjectRoot $root -ProductPackageRoot $product -Workspace $work -OutputExecutable $installerPath `
+    -ReleaseVersion $releaseVersion -FileVersion $fileVersion -PublisherThumbprint $PublisherThumbprint -Provider $Provider
 
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $package 'LICENSE') -ErrorAction Stop
 # The outer coordinator keeps operational references in its adjacent product directory.
@@ -193,6 +182,11 @@ Write-Json -Path (Join-Path $package 'installer-contract.v7.json') -Value ([orde
     -PackageRoot $package -PublisherThumbprint $PublisherThumbprint -Provider $Provider | Out-Null
 $verification = & (Join-Path $root 'tools\signing\Test-PegasusSignedPackage.ps1') `
     -PackageRoot $package -Role product-installer -ReleaseVersion $releaseVersion
+
+# A successful staging verification is not publication. Do not clear or move
+# the existing public release until a shared reviewed commit/rollback seam is
+# implemented and this separate hold is deliberately removed.
+throw 'Cortex installer publication is held: staged replacement commit is not yet qualified.'
 
 [pscustomobject]@{
     InstallerRoot = $output

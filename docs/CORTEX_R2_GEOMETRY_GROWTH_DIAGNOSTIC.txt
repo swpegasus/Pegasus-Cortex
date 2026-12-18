@@ -1,6 +1,6 @@
 Pegasus Cortex shared geometry growth diagnostic - source/preparation checkpoint
 ===============================================================================
-Date: 2026-11-19. Calling task: 01a12d3b-79fa-7582-aa10-461ab3506979.
+Date: 2026-11-19. Scope: coordinated Cortex engineering review.
 Status: candidate3 source compiled with zero warnings/errors; pure checks and
 manifest preparation passed. The authorized isolated SQLite run is now complete;
 actual runtime evidence is recorded in the final checkpoint below.
@@ -189,9 +189,9 @@ Retain original jobs/logs and fixtures. Unexpected effects need reconciliation.
 
 Paths and modes
 ---------------
-Build/restore root: C:\CodexProjects\Pegasus Cortex\artifacts\build\current\ggrow-79fa
-Fixture parent: C:\CodexProjects\Pegasus Cortex\artifacts\validation\ggrow-fx-79fa
-Report/preparation parent: C:\CodexProjects\Pegasus Cortex\artifacts\validation\ggrow-rp-79fa
+Build/restore root: <Cortex checkout>\artifacts\build\current\ggrow-79fa
+Fixture parent: <Cortex checkout>\artifacts\validation\ggrow-fx-79fa
+Report/preparation parent: <Cortex checkout>\artifacts\validation\ggrow-rp-79fa
 All output roots are explicit new, canonical, fixed-local Windows paths with ordinary
 stable ancestry, no trailing separator, no overlap and bounded generated components.
 Native exclusive directory creation and CreateNew output files refuse collisions.

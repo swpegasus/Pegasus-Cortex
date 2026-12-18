@@ -1,9 +1,8 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Pegasus.Cortex.Product;
-using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
+using Pegasus.InstallerBuild.Shared;
 
 namespace Pegasus.Cortex.Setup;
 
@@ -130,41 +129,7 @@ internal sealed class CortexQuiescentDatabaseSnapshot : IDisposable
     }
 
     internal static SafeFileHandle OpenRetainedEntry(string path, uint access)
-    {
-        var handle = CreateFile(path, access, 1, 0, 3, 0x02200000, 0);
-        if (handle.IsInvalid)
-        {
-            var error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            throw new IOException("A database capture source is not quiescent or readable.",
-                new System.ComponentModel.Win32Exception(error));
-        }
-        try
-        {
-            if (!GetFileInformationByHandleEx(handle, 9, out var attributes, 8) ||
-                (attributes.Attributes & (uint)FileAttributes.ReparsePoint) != 0)
-                throw new IOException("A captured database file is redirected or unavailable.");
-            var resolved = new StringBuilder(32768);
-            var length = GetFinalPathNameByHandle(handle, resolved, checked((uint)resolved.Capacity), 0);
-            var final = resolved.ToString();
-            if (length == 0 || length >= resolved.Capacity || !final.StartsWith("\\\\?\\", StringComparison.Ordinal) ||
-                !string.Equals(final[4..], path, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("A captured database file escaped its exact canonical path.");
-            return handle;
-        }
-        catch { handle.Dispose(); throw; }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct AttributeTag { public uint Attributes, Tag; }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, nint security,
-        uint creation, uint flags, nint template);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out AttributeTag value, uint bytes);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
+        => RetainedWindowsPath.OpenRetainedEntry(path, access);
 
     private static void RejectReparseComponents(string path)
     {

@@ -9,15 +9,16 @@ there is no MCP process, MCP endpoint, initialize or JSON-RPC exchange.
 
 ## Build once
 
-Use this source tree's `global.json` SDK and the existing test project:
+From the root of your source checkout, use its `global.json` SDK and the
+existing test project:
 
 ```powershell
-& 'C:\Program Files\Pegasus\Cortex\bin\pao.exe' dotnet build `
-  'src=C:\CodexProjects\Pegasus Cortex\tests\PegasusCortex.Mcp.Local.Tests\PegasusCortex.Mcp.Local.Tests.csproj' `
-  cfg=Release 'cwd=C:\CodexProjects\Pegasus Cortex' tmo=180 -- --no-restore -warnaserror
+$CortexRoot = (Get-Location).Path
+dotnet build (Join-Path $CortexRoot 'tests\PegasusCortex.Mcp.Local.Tests\PegasusCortex.Mcp.Local.Tests.csproj') `
+  --configuration Release -warnaserror
 ```
 
-On another source checkout use its actual paths. The resulting source apphost is
+The resulting source apphost is
 `tests/PegasusCortex.Mcp.Local.Tests/bin/Release/net10.0-windows/PegasusCortex.Mcp.Local.Tests.exe`.
 The harness is part of this existing non-packable test executable, with no new
 NuGet dependency, production CLI switch or installed artifact.
@@ -30,7 +31,7 @@ request an approved normal-session launch rather than weakening authentication.
 This is not a request for administrator/UAC, a service or a trust change.
 
 ```powershell
-$script = 'C:\CodexProjects\Pegasus Cortex\tools\Invoke-NativeInterop.ps1'
+$script = Join-Path $CortexRoot 'tools\Invoke-NativeInterop.ps1'
 $fixture = & $script -Action Prepare -ClientExecutable 'C:\Program Files\dotnet\dotnet.exe' |
   ConvertFrom-Json
 $fixture.root
@@ -80,7 +81,7 @@ The owner probe uses the real frame/peer/key path and its one enrolled client.
 Because that client is `dotnet.exe`, invoke the test **DLL** for this probe:
 
 ```powershell
-$dll = 'C:\CodexProjects\Pegasus Cortex\tests\PegasusCortex.Mcp.Local.Tests\bin\Release\net10.0-windows\PegasusCortex.Mcp.Local.Tests.dll'
+$dll = Join-Path $CortexRoot 'tests\PegasusCortex.Mcp.Local.Tests\bin\Release\net10.0-windows\PegasusCortex.Mcp.Local.Tests.dll'
 & 'C:\Program Files\dotnet\dotnet.exe' $dll native-interop probe --root $fixture.root
 ```
 

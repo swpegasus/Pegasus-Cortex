@@ -8,22 +8,26 @@ public static class TerminalContract
 {
     public const int MaxInputBytes = 4096;
     public static readonly string[] Operations =
-        ["list", "connect", "status", "disconnect", "reconnect", "close", "read", "send", "input", "recall", "repeat", "resize", "interrupt", "screen", "release", "input_status"];
+        ["list", "connect", "status", "configure", "handoff", "receipt", "disconnect", "reconnect", "hold", "resume", "close", "read", "send", "execute", "input", "recall", "repeat", "resize", "interrupt", "screen", "release", "input_status"];
 
     public static string[] Fields(string operation) => operation switch
     {
         "list" => ["op", "rid"],
         "connect" => ["op", "name", "cwd", "ws", "width", "height", "rid"],
         "read" => ["op", "sid", "cursor", "max", "fmt", "rid"],
+        "status" => ["op", "sid", "cursor", "rid"],
+        "handoff" => ["op", "sid", "cursor", "rid"],
+        "receipt" => ["op", "sid", "iid", "original_rid", "rid"],
         "input_status" => ["op", "sid", "iid", "original_rid", "rid"],
-        "send" or "input" => ["op", "sid", "rid"],
+        "resume" => ["op", "sid", "iid", "rid"],
+        "send" or "execute" or "input" or "configure" => ["op", "sid", "rid"],
         "repeat" => ["op", "sid", "cid", "rid"],
         "resize" => ["op", "sid", "width", "height", "rid"],
         _ => ["op", "sid", "rid"]
     };
 
-    public static bool HasBody(string operation) => operation is "send" or "input";
-    public static bool Writes(string operation) => operation is "connect" or "send" or "input" or "repeat" or "interrupt" or "resize";
+    public static bool HasBody(string operation) => operation is "send" or "execute" or "input" or "configure" or "handoff";
+    public static bool Writes(string operation) => operation is "connect" or "configure" or "handoff" or "hold" or "resume" or "send" or "execute" or "input" or "repeat" or "interrupt" or "resize";
 
     public static bool Validate(IReadOnlyDictionary<string, string> arguments, string? body, bool requireBody = true)
     {
@@ -39,7 +43,9 @@ public static class TerminalContract
         }
         else if (op != "list" && !Handle(arguments.GetValueOrDefault("sid"))) return false;
         if (op == "repeat" && !Id(arguments.GetValueOrDefault("cid"))) return false;
+        if (op == "resume" && !Id(arguments.GetValueOrDefault("iid"))) return false;
         if (arguments.ContainsKey("iid") && arguments.ContainsKey("original_rid")) return false;
+        if (op == "receipt" && !arguments.ContainsKey("iid") && !arguments.ContainsKey("original_rid")) return false;
         if (arguments.TryGetValue("iid", out var iid) && !Id(iid)) return false;
         if (arguments.TryGetValue("original_rid", out var originalRid) && (originalRid.Length is < 1 or > 128 || originalRid.Any(char.IsControl))) return false;
         if (arguments.TryGetValue("rid", out var rid) && (rid.Length is < 1 or > 128 || rid.Any(char.IsControl))) return false;

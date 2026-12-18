@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 
 namespace Pegasus.AgentOps.Engine;
 
@@ -21,7 +22,31 @@ internal sealed class TerminalOutputBuffer(int capacity = 1024 * 1024)
     }
     internal void End() { lock (_gate) { _ended = true; Monitor.PulseAll(_gate); } }
 
-    internal IReadOnlyDictionary<string, object?> Read(long? cursor, int maximum, bool binary)
+    internal IReadOnlyDictionary<string, object?> Snapshot(long? cursor = null)
+    {
+        lock (_gate)
+        {
+            var earliest = Math.Max(0, _end - _bytes.Length);
+            if (cursor is { } position && (position < 0 || position > _end))
+                throw new AgentOpsException("terminal_cursor_invalid");
+            var result = new Dictionary<string, object?>
+            {
+                ["earliestCursor"] = earliest, ["latestCursor"] = _end,
+                ["retainedBytes"] = _end - earliest, ["streamEnded"] = _ended,
+                ["retentionGap"] = earliest > 0
+            };
+            // There is no shared read acknowledgement: unread is relative to
+            // this caller's supplied cursor, never another client's last read.
+            if (cursor is { } supplied)
+            {
+                result["unreadBytes"] = _end - Math.Max(supplied, earliest);
+                result["gap"] = supplied < earliest;
+            }
+            return result;
+        }
+    }
+
+    internal IReadOnlyDictionary<string, object?> Read(long? cursor, int maximum, bool binary, bool detail = false)
     {
         lock (_gate)
         {
@@ -54,6 +79,15 @@ internal sealed class TerminalOutputBuffer(int capacity = 1024 * 1024)
             if (gap) { result["gap"] = true; result["earliest"] = earliest; }
             if (next < _end) result["more"] = true;
             if (_ended) result["ended"] = true;
+            if (detail)
+            {
+                result["startCursor"] = start;
+                result["endCursor"] = next;
+                result["byteCount"] = count;
+                result["sha256"] = Convert.ToHexStringLower(SHA256.HashData(data.AsSpan(0, count)));
+                result["hashScope"] = "raw-output-bytes";
+                if (skip > 0) result["textStartCursor"] = start + skip;
+            }
             return result;
         }
     }

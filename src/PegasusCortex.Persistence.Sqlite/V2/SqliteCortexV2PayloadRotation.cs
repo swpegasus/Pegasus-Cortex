@@ -171,11 +171,25 @@ public sealed partial class SqliteCortexV2Store
         {
             var source = PayloadCoordinateKey(head.Coordinate.Kind, head.Coordinate.RecordId);
             if (!selected.Contains(source)) continue;
-            foreach (var id in head.Lifecycle.ReferencedIds)
+            foreach (var reference in head.Lifecycle.References)
             {
-                var target = PayloadCoordinateKey(head.Coordinate.Kind, id);
-                if (!unresolved.TryGetValue(target, out var owners)) unresolved.Add(target, owners = []);
-                owners.Add(source);
+                token.ThrowIfCancellationRequested();
+                if (reference.Namespace != ns)
+                    throw new InvalidDataException("payload_reference_scope_invalid");
+                var target = PayloadCoordinateKey(PayloadReferenceKind(reference), reference.RecordId);
+                if (reference.Revision is null)
+                {
+                    if (!unresolved.TryGetValue(target, out var owners)) unresolved.Add(target, owners = []);
+                    owners.Add(source);
+                }
+                else
+                {
+                    budget?.Charge();
+                    if (!await PayloadReferenceExistsAsync(connection, transaction, reference, token).ConfigureAwait(false))
+                    {
+                        blocked.Add(source);
+                    }
+                }
                 if (selected.Contains(target))
                 {
                     if (!selectedReferences.TryGetValue(source, out var targets)) selectedReferences.Add(source, targets = new(StringComparer.Ordinal));
@@ -188,10 +202,23 @@ public sealed partial class SqliteCortexV2Store
             var source = PayloadCoordinateKey(head.Coordinate.Kind, head.Coordinate.RecordId);
             unresolved.Remove(source);
             if (selected.Contains(source)) continue;
-            foreach (var id in head.Lifecycle.ReferencedIds)
+            // MetadataReferences deliberately do not pin payload bytes. The
+            // immutable SQLite revision rows survive offload and are verified
+            // by the historical progress reader when that baseline is consumed.
+            foreach (var reference in head.Lifecycle.References)
             {
-                var target = PayloadCoordinateKey(head.Coordinate.Kind, id);
-                if (selected.Contains(target)) blocked.Add(target);
+                token.ThrowIfCancellationRequested();
+                if (reference.Namespace != ns)
+                    throw new InvalidDataException("payload_reference_scope_invalid");
+                var target = PayloadCoordinateKey(PayloadReferenceKind(reference), reference.RecordId);
+                if (!selected.Contains(target)) continue;
+                if (reference.Revision is not null)
+                {
+                    budget?.Charge();
+                    // Missing exact evidence cannot admit eviction either.
+                    _ = await PayloadReferenceExistsAsync(connection, transaction, reference, token).ConfigureAwait(false);
+                }
+                blocked.Add(target);
             }
         }
         foreach (var owners in unresolved.Values) foreach (var source in owners) blocked.Add(source);
@@ -253,7 +280,7 @@ public sealed partial class SqliteCortexV2Store
             if (RevisionHash(candidate, revision, reader.IsDBNull(5) ? null : reader.GetString(5), reader.GetString(6),
                 reader.GetString(8), occurred) != reader.GetString(3)) throw new InvalidDataException("payload_reference_hash_invalid");
             yield return new(new(ns, kind, id, revision, reader.GetString(3)),
-                SqliteCortexV2OperationalStore.ReadPayloadLifecycle(kind, attributes), occurred,
+                SqliteCortexV2OperationalStore.ReadPayloadLifecycle(ns, kind, attributes), occurred,
                 reader.GetInt64(15) != 0 || reader.GetInt64(18) != 0);
         }
     }

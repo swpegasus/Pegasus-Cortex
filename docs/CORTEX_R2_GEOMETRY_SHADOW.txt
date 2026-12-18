@@ -1,5 +1,5 @@
 Cortex geometry shadow: resident source integration
-Task 01a12d3b-79fa-7582-aa10-461ab3506979.
+Coordinated Cortex engineering review.
 Phase r2-geometry-shadow-integration.
 
 Current disposition
@@ -127,9 +127,9 @@ affected forward build passed. No runtime/package pin or production setting was
 changed and no package was downloaded. Self-contained packaging remains unverified.
 
 Current report
-C:\CodexProjects\Pegasus Cortex\artifacts\validation\gshi-rp-79fa\composition.v1.json
+<Cortex checkout>\artifacts\validation\gshi-rp-79fa\composition.v1.json
 Focused fixture status:
-C:\CodexProjects\Pegasus Cortex\artifacts\validation\gshi-fx-79fa\run1\enabled\config\geometry-shadow\8eae25f6b9cb49d991da70ff68f01062\status.json
+<Cortex checkout>\artifacts\validation\gshi-fx-79fa\run1\enabled\config\geometry-shadow\<fixture-id>\status.json
 Earlier audited library checkpoint:
 artifacts/build/current/gshadow-79fa/offline/shadow-runtime-freeze.v1r2.json
 SHA fbdf2305d4af64f2d8d2475270520a694c83a16e85b3fe70d0c752a6875e42e8.
@@ -150,7 +150,7 @@ The audited library raw report remains:
 artifacts/validation/gshadow-rp-79fa/diagnostic.final.v1.json
 SHA8f860f20b903652fa822e4a145990df94960694565567a1df433b65284394e95.
 Independent library audit PASS:
-C:\CodexProjects\Pegasus Cerebral\build\CortexPaoTerminals-01a1f50b\shadow-independent-audit.v1.json
+The historical independent audit was retained in its owning Cerebral workspace.
 SHAa541f48d476a792c19461a747bd8636416359c315fc5137636edae9c89464364.
 No old quality study or Native/Shadow whole cohort was rerun for integration.
 

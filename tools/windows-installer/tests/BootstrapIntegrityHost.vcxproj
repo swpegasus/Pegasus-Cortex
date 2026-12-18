@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals"><ProjectGuid>{BC6838C6-3EA9-4EF6-91B2-87EB5D1A12F2}</ProjectGuid><Keyword>Win32Proj</Keyword></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">v145</PlatformToolset><CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile><LanguageStandard>stdcpp17</LanguageStandard><RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <WarningLevel>Level4</WarningLevel><SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_WIN32_WINNT=0x0A00;WINVER=0x0A00;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(BootstrapGeneratedDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link><SubSystem>Console</SubSystem><UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
+      <AdditionalDependencies>bcrypt.lib;advapi32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="BootstrapIntegrityHost.cpp" />
+    <ClCompile Include="..\native\ChildLaunch.cpp" />
+    <ClCompile Include="..\native\ProtectedStage.cpp" />
+    <ClCompile Include="..\native\ResourceFile.cpp" />
+    <ResourceCompile Include="$(BootstrapGeneratedDir)\BootstrapResources.generated.rc" />
+  </ItemGroup>
+  <Target Name="RequireExplicitFixtureInputs" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(EnableIntegrityFixture)'!='true'" Text="This is an explicit review fixture, never a release installer." />
+    <Error Condition="'$(BootstrapGeneratedDir)'=='' Or !Exists('$(BootstrapGeneratedDir)\BootstrapIdentity.generated.h') Or !Exists('$(BootstrapGeneratedDir)\BootstrapResources.generated.rc')" Text="Fixture identity and resources are required." />
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

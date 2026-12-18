@@ -49,6 +49,7 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
     private readonly IWindowsServiceLifecycle _serviceLifecycle;
     private readonly IProcessThreadInventory? _threadInventory;
     private readonly Func<CortexMcpConnectionAuthority,bool,bool>? _connectionAuthorization;
+    private readonly Func<CortexResidentApplicationAuthority,bool,bool>? _applicationAuthorization;
 
     public AgentOpsEngine(
         string? stateRoot = null,
@@ -74,13 +75,15 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         WindowsServiceOperations? windowsServices = null,
         ICopyFileTransfer? copyFileTransfer = null,
         ZipOperations? zipOperations = null,
-        Func<CortexMcpConnectionAuthority,bool,bool>? connectionAuthorization = null)
+        Func<CortexMcpConnectionAuthority,bool,bool>? connectionAuthorization = null,
+        Func<CortexResidentApplicationAuthority,bool,bool>? applicationAuthorization = null)
     {
         _maintenanceMode = maintenanceMode ?? (OperatingSystem.IsWindows()
             ? MaintenanceModeStore.OpenReader(requireProvisioned: false) : new UnavailableMaintenanceModeSource());
         _userHostAdmission = userHostAdmission;
         _threadInventory = threadInventory;
         _connectionAuthorization = connectionAuthorization;
+        _applicationAuthorization = applicationAuthorization;
         _copyFileTransfer = copyFileTransfer;
         _zipOperations = zipOperations ?? new ZipOperations();
         _windowsServices = windowsServices ?? new WindowsServiceOperations();
@@ -88,11 +91,12 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         _paths = new AgentOpsPaths(stateRoot);_pathNormalizer=pathNormalizer??new WindowsPathContextNormalizer();
         _workspaces = new WorkspaceRegistry(_paths,_pathNormalizer);_tools=new ToolRecipeOperations(_paths.StateRoot);
         _applications = enableUserApplications ? new UserApplicationManager(_tools) : null;
-        _terminals = enableUserApplications ? new LocalTerminalManager(_tools) : null;
+        _terminals = enableUserApplications ? new LocalTerminalManager(_tools, _paths.StateRoot) : null;
         try { _ownerLock = new FileStream(Path.Combine(_paths.StateRoot, "owner.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException ex) { throw new AgentOpsException("state_owned", inner: ex); }
         _feedback=new FeedbackOperations(_paths.StateRoot);
         _store = new SqliteJobStore(_paths.StateRoot);
+        InitializeOwnerEvidenceIdentity();
         _recoveryCeiling = _store.HighestRecoverableSequence();
         _jobs = new ConcurrentDictionary<string, DurableJob>(StringComparer.Ordinal);
         _scheduler = new BoundedMutationScheduler(RunQueuedAsync, capacityAvailable: RefillRecovery);
@@ -112,7 +116,7 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         if (_directOnly)
             return new(false, Guid.NewGuid().ToString("N"), request.Rid ?? Guid.NewGuid().ToString("N"), "failed", OperationNames.Public(request), "precondition");
         using var admission = _userHostAdmission?.TryEnter();
-        if (_userHostAdmission is not null && admission is null) return HostStopping(request);
+        if (_userHostAdmission is not null && admission is null) return HostStopping(request, replayDurable: !IsEvidenceExport(request));
         return await ExecuteAsync(request, cancellationToken, authenticatedFrozen: false);
     }
 
@@ -287,6 +291,7 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         }
         if(request.Root is not null)return new(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),
             "failed",OperationNames.Public(request),"root_codes_removed");
+        var evidenceRequest = IsEvidenceExport(request) ? request : null;
         var cleanArg=request.Arg.Where(x => x.Key is not ("root" or "stdin")&&x.Key!=OperationRequest.BodyOmittedKey&&x.Key!=AuthenticatedFrozenKey && !x.Key.StartsWith("env", StringComparison.Ordinal)).ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
         if(request.Body is not null){if(System.Text.Encoding.UTF8.GetByteCount(request.Body)>OperationRequest.MaxBodyBytes)return new OperationReceipt(false,Guid.NewGuid().ToString("N"),request.Rid??Guid.NewGuid().ToString("N"),"failed",OperationNames.Public(request),"invalid");cleanArg[OperationRequest.BodyOmittedKey]="1";}
         request = request with { Arg = cleanArg, PathRoots=authenticatedFrozen ? request.PathRoots : null };
@@ -316,6 +321,9 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         { return new OperationReceipt(false,jid,rid,"failed",OperationNames.Public(request),"invalid",
             Failure:FailureEvidence.Generic("invalid",false,"request-admission")); }
         if(request.Op=="terminal") return await ExecuteTerminalRequestAsync(request,jid,rid,cancellationToken);
+        // Evidence is a fresh read, never RID replay. In particular, an old
+        // correlation RID cannot substitute a raw historical receipt here.
+        if (evidenceRequest is not null) return ExportJobEvidence(evidenceRequest, jid, rid, cancellationToken);
         // Health/monitor snapshots are not durable work. Authentication and input
         // admission still happen above; privileged broker policy is unchanged.
         if (request.Op == "windows_service" && request.Arg.GetValueOrDefault("elevate") != "uac" &&
@@ -512,14 +520,7 @@ public sealed partial class AgentOpsEngine : IAsyncDisposable
         var publicOp=OperationNames.Public(req);
         try
         {
-            if(req.ConnectionAuthority is { } authority)
-            {
-                bool active;
-                try{active=_connectionAuthorization?.Invoke(authority,req.System)==true;}
-                catch(Exception error)when(error is IOException or UnauthorizedAccessException or
-                    System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException){active=false;}
-                if(!active)throw new AgentOpsException("connection_revoked");
-            }
+            RequireCurrentRequestAuthority(req);
             if (req.Op == "connection_profile") return await ExecuteConnectionProfileReceiptAsync(req, jid, rid, sequence, ct, persist);
             if (req.Op == "installed_program") return ExecuteInstalledProgramReceipt(req, jid, rid, ct);
             if (req.Op == "windows_device") return ExecuteWindowsDeviceReceipt(req, jid, rid, ct);

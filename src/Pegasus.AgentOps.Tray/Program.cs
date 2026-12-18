@@ -33,6 +33,10 @@ internal static class Program
             return WindowsCortexServiceControl.RunElevated(action);
         if (args is ["--processor-policy", var selection])
             return CortexProcessorPolicyControl.RunElevated(selection);
+        if(args.FirstOrDefault()==ResidentApplicationAuthorizationProtocol.ApprovalHelperSelector)
+            return args is [ResidentApplicationAuthorizationProtocol.ApprovalHelperSelector,var residentAction,var residentScope,
+                var residentSha,var residentRevision,var residentLevel]
+                ?CortexResidentApplicationControl.RunElevated(residentAction,residentScope,residentSha,residentRevision,residentLevel):2;
         if(args.FirstOrDefault()=="--mcp-connection-control")
             return args is ["--mcp-connection-control",var connectionAction,var connectionTarget,var connectionSha,
                 var connectionId,var connectionRevision,var connectionMode,var connectionOwnerSid]
@@ -117,6 +121,13 @@ internal static class Program
 
     private static async Task<int> RunAsync(string[] args)
     {
+        CortexFirstRunCompletionOptions? firstRunOptions;
+        try { firstRunOptions = CortexFirstRunCompletion.ParseArguments(args); }
+        catch (Exception error) when (error is ArgumentException or PathTooLongException or NotSupportedException)
+        {
+            Console.Error.WriteLine("complete_setup_arguments_invalid: Check the selected setup paths and arguments.");
+            return 2;
+        }
         var fixture=false;var retryFixture=false;var actual=LocalIdentity.Current();var declared=actual;var expectedService=new LocalPeer("S-1-5-18",0);
 #if DEBUG
         fixture=args.Contains("--fixture-identity",StringComparer.Ordinal);
@@ -127,13 +138,26 @@ internal static class Program
             expectedService=new LocalPeer(Environment.GetEnvironmentVariable("PAO_SERVICE_SID")??"S-1-5-18",int.TryParse(Environment.GetEnvironmentVariable("PAO_SERVICE_SESSION"),out var serviceSession)?serviceSession:0);
         }
 #endif
+        if (fixture && firstRunOptions is not null)
+        {
+            Console.Error.WriteLine("complete_setup_requires_user_host: Setup completion cannot run in a fixture host.");
+            return 2;
+        }
         if (!fixture && !IsOrdinaryUser(actual))
         {
             Console.Error.WriteLine("Start Cortex from the signed-in user's ordinary session.");
             return 2;
         }
         using var single=CreateSingleInstance(fixture,actual.Session,out var created);
-        if(!created)return await CortexHostUiControl.ShowExistingAsync(actual,CancellationToken.None)?0:3;
+        if (!created)
+        {
+            if (firstRunOptions is not null)
+            {
+                Console.Error.WriteLine("complete_setup_requires_new_host: Cortex is already running; use Settings or deliberately close and restart with setup selected.");
+                return 3;
+            }
+            return await CortexHostUiControl.ShowExistingAsync(actual,CancellationToken.None)?0:3;
+        }
         var pipeName=$"pegasus-cortex-host-{actual.Session}-{Environment.ProcessId}";
         var executionLayout=fixture?null:CortexDataLocation.Load(CortexProductLayout.ResolveExecution());
         var stateRoot=fixture
@@ -184,6 +208,15 @@ internal static class Program
             actual.Sid,
             (request,peer,ct)=>ExecuteUserRequestAsync(engine,actual,request,peer,ct,ShowTrayAsync,exitControl,payloadTiering),
             stop.Token, replied: null, replyAttemptSettled: exitControl.ReplyAttemptSettled);
+        // This private native endpoint belongs to the ordinary owner lifetime.
+        // Only explicit System work crosses the existing privileged broker.
+        var residentApplications=executionLayout is null?Task.CompletedTask:
+            ResidentApplicationAuthorizationHost.RunAsync(executionLayout,actual,admission,async(request,ct)=>
+            {
+                if(!request.System)return await engine.ExecuteAsync(request,ct);
+                await using var system=new NamedPipeDispatcher(NamedPipeDispatcher.SystemPipeName,expectedServer:expectedService);
+                return await system.DispatchAsync(request,ct);
+            },stop.Token);
         async Task<bool> ShowTrayAsync(CancellationToken ct)
         {
             var context = Volatile.Read(ref activeTray);
@@ -204,12 +237,29 @@ internal static class Program
         if(fixture&&!retryFixture){var registration=await TryRegisterAsync(new TrayRegistration(declared.Sid,declared.Session,pipeName),expectedService,stop.Token);if(!registration.Ok){stop.Cancel();try{await Task.WhenAll(userHost,serviceRoute,optionalBootstrap);}catch(OperationCanceledException){}Console.Error.WriteLine($"err={registration.Err}");return 4;}try{await Task.WhenAll(userHost,serviceRoute,optionalBootstrap);}catch(OperationCanceledException)when(stop.IsCancellationRequested){}return 0;}
         var registrationLoop=RegisterUntilStoppedAsync(new TrayRegistration(declared.Sid,declared.Session,pipeName),expectedService,stop.Token);
         if(retryFixture){try{await registrationLoop;}catch(OperationCanceledException)when(stop.IsCancellationRequested){}return 0;}
+        await using var firstRun = firstRunOptions is null ? null :
+            new CortexFirstRunCompletion(firstRunOptions, engine.BeginLocalMcpSetupOperation);
+        if (firstRun is not null)
+        {
+            try { await firstRun.PrepareAsync(stop.Token); }
+            catch (Exception error) when (error is not OutOfMemoryException and not AccessViolationException &&
+                !(error is OperationCanceledException && stop.IsCancellationRequested))
+            {
+                // Optional setup cannot close the ordinary Host. Avoid printing
+                // exception messages that might include local configuration.
+                Console.Error.WriteLine("component=first-run state=needs_review cause=" + error.GetType().Name);
+            }
+        }
         var personalDiagnostics = new CortexPersonalProfileDiagnostics(executionLayout!.UserLogDirectory);
         var personalProfile = new PersonalProfileAvailability(Environment.UserName, personalDiagnostics.Report);
         var personalStatus = PersonalProfilePipeHost.RunAsync(actual, personalProfile, stop.Token);
         var semanticState = "initializing";
-        var semantics = Pegasus.Cortex.Mcp.Local.Runtime.CortexResidentRuntime.RunCurrentAsync(admission,
-            value => Volatile.Write(ref semanticState, value), ownerMcpGateway, payloadTiering, stop.Token);
+        Action<string> reportSemanticState = value => Volatile.Write(ref semanticState, value);
+        var semantics = firstRun is null
+            ? Pegasus.Cortex.Mcp.Local.Runtime.CortexResidentRuntime.RunCurrentAsync(admission,
+                reportSemanticState, ownerMcpGateway, payloadTiering, stop.Token)
+            : Pegasus.Cortex.Mcp.Local.Runtime.CortexResidentRuntime.RunCurrentAsync(admission,
+                reportSemanticState, ownerMcpGateway, payloadTiering, firstRun.ObserveSharedStartupAsync, stop.Token);
         var trayUi = TrayUiSupervisor.RunAsync(
             async () =>
             {
@@ -237,7 +287,7 @@ internal static class Program
             // The tray is a configuration surface, not the owner-context execution
             // broker. Closing it must leave the user pipe, applications, and personal
             // profile status pipe alive for PAO and Cortex MCP clients.
-            await Task.WhenAll(userHost,serviceRoute,registrationLoop,personalStatus,semantics,optionalBootstrap);
+            await Task.WhenAll(userHost,serviceRoute,registrationLoop,personalStatus,semantics,optionalBootstrap,residentApplications);
         }
         catch(OperationCanceledException)when(stop.IsCancellationRequested){}
         finally
@@ -283,7 +333,7 @@ internal static class Program
             return Task.FromResult(Fail(request, "auth"));
         // Only this same Host process can forward an HTTP-admitted connection.
         // Other owner-local processes may not forge public connection coordinates.
-        if (request.ConnectionAuthority is not null &&
+        if ((request.ConnectionAuthority is not null || request.ApplicationAuthority is not null) &&
             (peer.ProcessId != owner.ProcessId || !StringComparer.OrdinalIgnoreCase.Equals(peer.ApplicationPath,owner.ApplicationPath)))
             return Task.FromResult(Fail(request, "auth"));
         // This completes an already admitted owner job while the public gate is

@@ -19,6 +19,10 @@ public sealed record CortexUserSessionStartupReceiptV1(
     string ReleaseVersion, string Disposition, int ProcessId, int SessionId, bool Elevated, string Service, string Host,
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int? DashboardProcessId=null);
 
+public sealed record CortexUserSessionCompletionReceiptV1(
+    string Contract, int Version, string ReleaseVersion, string Disposition, int? ProcessId,
+    int SessionId, bool Elevated, string Host);
+
 internal sealed record CortexStartupToken(string Sid, int SessionId, bool Elevated, int Integrity, bool Primary);
 internal sealed record CortexStartupHost(string InstallRoot, string ReleaseVersion, string HostComponentVersion, string Executable, string StartupExecutable, string OwnerSid,
     string PaoExecutable, string ServiceExecutable);
@@ -28,7 +32,8 @@ internal interface ICortexUserSessionStartupPlatform : IDisposable
     CortexStartupToken? Linked { get; }
     bool Interactive { get; }
     int? FindExisting(CortexStartupHost host);
-    int Launch(CortexStartupHost host, bool linked, bool dashboard);
+    int Launch(CortexStartupHost host, bool linked, bool dashboard,
+        string? completionPackageRoot = null, string? codexHome = null);
     int RequireReady(CortexStartupHost host);
 }
 
@@ -44,6 +49,32 @@ public static class CortexUserSessionStartup
         RequireInteractiveCaller(platform.Caller,platform.Interactive);
         var host=AtStage("installed-admission",()=>AdmitInstalledHost(installRoot,platform.Caller.Sid));
         return StartAdmitted(host,platform,dashboard);
+    }
+
+    public static CortexUserSessionCompletionReceiptV1 StartCompletion(string installRoot, string packageRoot, string? codexHome = null)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("User-session startup requires Windows.");
+        using var platform = AtStage("caller-token", () => new NativeStartupPlatform());
+        RequireInteractiveCaller(platform.Caller, platform.Interactive);
+        var host = AtStage("installed-admission", () => AdmitInstalledHost(installRoot, platform.Caller.Sid));
+        return StartCompletionAdmitted(host, platform, packageRoot, codexHome);
+    }
+
+    internal static CortexUserSessionCompletionReceiptV1 StartCompletionAdmitted(
+        CortexStartupHost host, ICortexUserSessionStartupPlatform platform, string packageRoot, string? codexHome = null)
+    {
+        var package = CortexCodexFileUpdate.RequireCanonical(packageRoot);
+        var home = codexHome is null ? null : CortexCodexFileUpdate.RequireCanonical(codexHome);
+        _ = CortexDesktopResidentLauncher.SetupCompletionParameters(package, home);
+        var linked = AtStage("select-user-token", () => SelectToken(host.OwnerSid, platform.Caller, platform.Interactive,
+            platform.Caller.Elevated ? platform.Linked : null));
+        if (AtStage("existing-host-identity", () => platform.FindExisting(host)) is not null)
+            throw new InvalidOperationException("Close the existing Cortex user Host before requesting setup completion. No completion was dispatched.");
+        var pid = AtStage("launch-user-completion", () => platform.Launch(host, linked, dashboard: false, package, home));
+        // First-run completion may await UAC and Codex closure before it starts
+        // MCP. This is only a launch handoff, never a ready/completed receipt.
+        return new("pegasus-cortex-user-session-completion", 1, host.ReleaseVersion, "completion-started",
+            pid > 0 ? pid : null, platform.Caller.SessionId, false, "completion-pending");
     }
 
     internal static CortexStartupToken InspectCurrentTokenReadOnly()=>NativeStartupPlatform.InspectCurrentReadOnly();
@@ -425,8 +456,14 @@ public static class CortexUserSessionStartup
             }
         }
 
-        public int Launch(CortexStartupHost host,bool linked,bool dashboard)
+        public int Launch(CortexStartupHost host,bool linked,bool dashboard,
+            string? completionPackageRoot = null,string? codexHome = null)
         {
+            if (dashboard && completionPackageRoot is not null || completionPackageRoot is null && codexHome is not null)
+                throw new ArgumentException("Setup completion cannot be combined with dashboard startup.");
+            var arguments = completionPackageRoot is not null
+                ? " " + CortexDesktopResidentLauncher.SetupCompletionParameters(completionPackageRoot, codexHome)
+                : dashboard ? " --dashboard" : string.Empty;
             var token=linked?_linked??throw new UnauthorizedAccessException("No linked user token was selected."):_current;
             RequireMedium(Inspect(token),host.OwnerSid,Caller.SessionId);
             if(!CreateEnvironmentBlock(out var environment,token,false))throw NativeFailure("The non-elevated user's environment could not be created.");
@@ -438,7 +475,7 @@ public static class CortexUserSessionStartup
                 var flags=0x00000400u|0x00000004u|0x00000200u; // Unicode environment, suspended, new process group.
                 if(inJob)flags|=0x01000000; // Never attach the resident host to installer lifetime.
                 var startup=new StartupInfo{Size=Marshal.SizeOf<StartupInfo>(),Desktop=@"winsta0\default"};
-                var command=new StringBuilder('"'+host.Executable+'"'+(dashboard?" --dashboard":string.Empty));
+                var command=new StringBuilder('"'+host.Executable+'"'+arguments);
                 var cwd=Path.GetDirectoryName(host.Executable)!;
                 var created=linked
                     ?CreateProcessWithTokenW(token,0,host.Executable,command,flags,environment,cwd,ref startup,out process)
@@ -482,14 +519,14 @@ public static class CortexUserSessionStartup
                 if(process.Thread!=IntPtr.Zero)CloseHandle(process.Thread);
                 DestroyEnvironmentBlock(environment);
             }
-            return shellBroker?LaunchHostThroughSignedInShell(host):createdPid!.Value;
+            return shellBroker?LaunchHostThroughSignedInShell(host,completionPackageRoot,codexHome):createdPid!.Value;
         }
 
-        private static int LaunchHostThroughSignedInShell(CortexStartupHost host)
+        private static int LaunchHostThroughSignedInShell(CortexStartupHost host,string? completionPackageRoot,string? codexHome)
         {
             try
             {
-                CortexDesktopResidentLauncher.Launch(host.Executable);
+                CortexDesktopResidentLauncher.Launch(host.Executable,completionPackageRoot,codexHome);
                 // The broker does not return the child PID. StartAdmitted intentionally ignores
                 // this value for the resident host and obtains the authenticated pipe PID instead.
                 return 0;

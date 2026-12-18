@@ -21,7 +21,7 @@ public static class PaoProgram
         LegacyProtocolVersion,
         "2026-07-28"
     };
-    private const string Instructions = "Pegasus AgentOps executes one fixed typed local Windows operation. Send only the selected operation's fields. Omitted output or output=agent returns requested results, bounded useful command output, numbered source text, and actionable failure evidence without routine receipt headers. Accepted or running work returns its jid; inspect it instead of replaying. Use detail=true for a selected job's original receipt, or output=structured for the complete legacy machine receipt. CLI --json remains unchanged. Terminal state stays in owner-host memory and never reruns on read or reconnect. Discover exact fields, bounds and path/collision rules with pao help <operation>. CLI uses separate key=value arguments. Never put secrets in arguments. System work requires this connection's active Full control approval and the optional privileged service. Legacy root codes are not accepted.";
+    private const string Instructions = "Pegasus AgentOps executes one fixed typed local Windows operation. Send only the selected operation's fields. Omitted output or output=agent returns requested results, bounded useful command output, numbered source text, and actionable failure evidence without routine receipt headers. Accepted or running work returns its jid; inspect it instead of replaying. Use detail=true for a selected job's original receipt, or output=structured for the complete legacy machine receipt. CLI --json remains unchanged. Terminal shells/raw output stay in owner-host memory; opt-in bounded metadata receipts can survive it. Reads and reconnect never replay input. Discover exact fields, bounds and path/collision rules with pao help <operation>. CLI uses separate key=value arguments. Never put secrets in arguments. System work requires this connection's active Full control approval and the optional privileged service. Legacy root codes are not accepted.";
     private const string DeferredCompletionInstructions = " Queueable User operations may use wait=false to return an accepted job, not completed work; omit wait or use true for the synchronous result. Inspect that jid with job_stat, job_wait, or job_log. Explicit same-owner service UAC helpers support wait; system=true, app, UI, and other service operations retain their separate completion contracts.";
     private const int MaximumMcpToolCalls = 32;
     private sealed class ActiveMcpCall(CancellationTokenSource cancellation)
@@ -75,7 +75,7 @@ public static class PaoProgram
             : operation.StartsWith("certificate_", StringComparison.Ordinal) &&
                 CertificateOperationContract.RequiresOwnerElevation(operation["certificate_".Length..])
                 ? "Signed-in owner host with one explicit same-owner UAC approval for a fixed LocalMachine certificate action; no service or persistent administrator cache."
-            : operation == "job_retry" ? "Signed-in owner host by default; system=true selects the optional LocalSystem service for original System jobs with this connection's active Full control approval."
+            : operation == "job_retry" ? "Signed-in owner host by default; system=true selects the optional LocalSystem service for original System jobs only, with this connection's active Full control approval; it cannot upgrade an ordinary job to System."
             : requiresSystem ? "Optional LocalSystem service with system=true and this connection's active Full control approval."
             : allowed.Contains("system", StringComparer.Ordinal)
                 ? "Signed-in owner host by default; system=true with this connection's active Full control approval selects the optional LocalSystem service."
@@ -227,7 +227,13 @@ public static class PaoProgram
             if(op=="windows_network"&&!WindowsNetworkToolCatalog.Valid(arg,body,requireBody:true))throw new ArgumentException("invalid");
             if(op=="windows_account"&&!WindowsAccountToolCatalog.Valid(arg,body,requireBody:true))throw new ArgumentException("invalid");
             if(op=="connection_profile"&&!ConnectionProfileToolCatalog.Valid(arg,body,requireBody:true))throw new ArgumentException("invalid");
-            var request = MakeRequest(op,arg,body);if(arg.ContainsKey("ws")&&!arg.ContainsKey("cwd"))request=request with{Cwd=null};request=NormalizeClientRequest(request,Environment.CurrentDirectory);var receipt = op=="help"?HelpReceipt(request):op=="admin"&&request.Arg.GetValueOrDefault("op")=="validate"?OwnerAdminContract.Validate(request):await dispatcher.DispatchAsync(request, cancellationToken);await stdout.WriteLineAsync((receipt.Op=="terminal"||receipt.Op.StartsWith("terminal_",StringComparison.Ordinal))?TerminalResultProjection.Serialize(receipt):jsonOutput?JsonSerializer.Serialize(receipt,Json):FormatCompact(receipt, request.Quiet));return receipt.ExitCode;
+            var request = MakeRequest(op,arg,body);if(arg.ContainsKey("ws")&&!arg.ContainsKey("cwd"))request=request with{Cwd=null};request=NormalizeClientRequest(request,Environment.CurrentDirectory);var receipt = op=="help"?HelpReceipt(request):op=="admin"&&request.Arg.GetValueOrDefault("op")=="validate"?OwnerAdminContract.Validate(request):await dispatcher.DispatchAsync(request, cancellationToken);if(McpOutputProjection.IsEvidenceExport(receipt,request))
+            {
+                var evidence=McpOutputProjection.EvidencePayload(receipt);
+                await stdout.WriteLineAsync(JobEvidenceExportContract.Serialize(evidence));
+                return evidence.Status is "available" or "missing" ? 0 : 1;
+            }
+            await stdout.WriteLineAsync((receipt.Op=="terminal"||receipt.Op.StartsWith("terminal_",StringComparison.Ordinal))?TerminalResultProjection.Serialize(receipt):jsonOutput?JsonSerializer.Serialize(receipt,Json):FormatCompact(receipt, request.Quiet));return receipt.ExitCode;
         }
         catch(UnixCompatibilityException ex){await stdout.WriteLineAsync($"ok=0 err={ex.Code} command={Uri.EscapeDataString(ex.Command)} remedy={Uri.EscapeDataString(ex.Remedy)}");return 2;}
         catch(Exception ex)when(ex is ArgumentException or InvalidOperationException){await stderr.WriteLineAsync("err=invalid");return 2;}
@@ -428,10 +434,10 @@ public static class PaoProgram
 
     // Maintenance observes the authenticated host catalog, regardless of the MCP adapter's workspace default.
     private static string? ApplicationWorkspaceDefault(string op, IReadOnlyDictionary<string,string> arg, string? defaultWs)
-        => IsSystemServiceJobObservation(op,arg)||op is "windows_device" or "windows_network" or "windows_account" or "windows_task"||op=="connection_profile"||op=="installed_program"||op=="windows_service"||op=="registry"||op=="certificate"&&!CertificateOperationContract.IsFileAction(arg.GetValueOrDefault("op"))||op=="proc"&&arg.GetValueOrDefault("op")=="threads"||op=="job"&&arg.GetValueOrDefault("op")=="prune"||op=="terminal"&&arg.GetValueOrDefault("op")!="connect"||op=="admin"||op=="app"&&arg.GetValueOrDefault("op") is "inventory" or "release"?null:defaultWs;
+        => IsSystemServiceJobObservation(op,arg)||op is "windows_device" or "windows_network" or "windows_account" or "windows_task"||op=="connection_profile"||op=="installed_program"||op=="windows_service"||op=="registry"||op=="certificate"&&!CertificateOperationContract.IsFileAction(arg.GetValueOrDefault("op"))||op=="proc"&&arg.GetValueOrDefault("op")=="threads"||op=="job"&&arg.GetValueOrDefault("op") is ("prune" or "evidence_export")||op=="terminal"&&arg.GetValueOrDefault("op")!="connect"||op=="admin"||op=="app"&&arg.GetValueOrDefault("op") is "inventory" or "release"?null:defaultWs;
 
     private static OperationRequest MakeRequest(string op, IReadOnlyDictionary<string, string> arg,string? body=null) => new(op, arg.Where(x=>x.Key is not("ws" or "cwd" or "system" or "quiet" or "detail")).ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal),
-        arg.GetValueOrDefault("rid") ?? (op=="terminal" ? Guid.NewGuid().ToString("N") : null), arg.GetValueOrDefault("ws"), arg.GetValueOrDefault("cwd") ?? (IsSystemServiceJobObservation(op,arg)||op is "windows_device" or "windows_network" or "windows_account" or "windows_task"||op=="connection_profile"||op=="installed_program"||op=="windows_service"||op=="registry"||op=="certificate"&&!CertificateOperationContract.IsFileAction(arg.GetValueOrDefault("op"))||op=="job"&&arg.GetValueOrDefault("op")=="prune" ? null : Environment.CurrentDirectory), null,
+        arg.GetValueOrDefault("rid") ?? (op=="terminal" ? Guid.NewGuid().ToString("N") : null), arg.GetValueOrDefault("ws"), arg.GetValueOrDefault("cwd") ?? (IsSystemServiceJobObservation(op,arg)||op is "windows_device" or "windows_network" or "windows_account" or "windows_task"||op=="connection_profile"||op=="installed_program"||op=="windows_service"||op=="registry"||op=="certificate"&&!CertificateOperationContract.IsFileAction(arg.GetValueOrDefault("op"))||op=="job"&&arg.GetValueOrDefault("op") is ("prune" or "evidence_export") ? null : Environment.CurrentDirectory), null,
         Bool(arg, "quiet"), Bool(arg, "detail"),Body:body,System:Bool(arg,"system"));
 
     private static OperationRequest NormalizeClientRequest(OperationRequest request,string baseDirectory)
@@ -456,8 +462,15 @@ public static class PaoProgram
     {
         var separator = Array.IndexOf(tokens, "--");
         var regular = separator >= 0 ? tokens[..separator] : tokens;var readBody=regular.Contains("--stdin",StringComparer.Ordinal);regular=regular.Where(x=>x!="--stdin").Select(PaoScalarInput.NormalizeCliToken).ToArray();
-        var positional = regular.Where(x => !IsAssignment(x)).Select(x=>x.StartsWith("literal:",StringComparison.Ordinal)?x[8..]:x).ToList();
-        foreach (var token in regular.Where(IsAssignment))
+        bool FamilyAssignment(string token)
+        {
+            if (IsAssignment(token)) return true;
+            if (op != "terminal" || token.StartsWith("literal:", StringComparison.Ordinal)) return false;
+            var split = token.IndexOf('=');
+            return split > 0 && token[..split] is "cid" or "iid" or "original_rid";
+        }
+        var positional = regular.Where(x => !FamilyAssignment(x)).Select(x=>x.StartsWith("literal:",StringComparison.Ordinal)?x[8..]:x).ToList();
+        foreach (var token in regular.Where(FamilyAssignment))
         { var split = token.IndexOf('='); Add(result,token[..split],token[(split + 1)..]); }
         var expected=0;
         if(op=="windows_task"&&positional.Count==1&&WindowsTaskOperationContract.IsKnownAction(positional[0]))
@@ -603,10 +616,11 @@ public static class PaoProgram
         "Usage: pao <command> [arguments] [key=value]",
         "       pao <command> /?",
         "       pao help <operation>",
-        "       pao --json <command> ...   (complete machine receipt)",
+        "       pao --json <command> ...   (machine receipt; evidence_export stays bounded safe export)",
         "Common: stat, ls, find, search, read-lines, cp, mv, mkdir, git, dotnet, proc, service, app, diag",
         "Examples: pao read-lines src/Program.cs line=1 count=80 ws=project",
         "          pao dotnet build App.slnx cfg=Release ws=project",
+        "          pao job evidence_export <original-jid> expected_seq=1",
         "Help: pao /?   pao read-lines /?   pao dotnet build /?");
 
     private static string FormatHumanHelp(IReadOnlyDictionary<string,object?> help)
@@ -655,13 +669,17 @@ internal static class UnifiedToolCatalog
         ["zip_create"]=new("pao_zip","create"), ["zip_list"]=new("pao_zip","list"), ["zip_test"]=new("pao_zip","test"), ["zip_extract"]=new("pao_zip","extract"),
         ["7z_list"]=new("pao_7z","list"), ["7z_test"]=new("pao_7z","test"), ["7z_extract"]=new("pao_7z","extract"),
         ["job_prune"]=new("pao_job","prune"),
+        ["job_evidence_export"]=new("pao_job","evidence_export"),
         ["run"]=new("pao_run"), ["pwsh"]=new("pao_pwsh"),
         ["admin_validate"]=new("pao_admin","validate"), ["admin_admit"]=new("pao_admin","admit"), ["admin_run"]=new("pao_admin","run"), ["admin_stat"]=new("pao_admin","stat"), ["admin_revoke"]=new("pao_admin","revoke"), ["admin_reconcile"]=new("pao_admin","reconcile"),
         ["admin_begin"]=new("pao_admin","begin"), ["admin_end"]=new("pao_admin","end"), ["admin_interval"]=new("pao_admin","interval"), ["admin_ack"]=new("pao_admin","ack"),
         ["terminal_list"]=new("pao_terminal","list"), ["terminal_release"]=new("pao_terminal","release"), ["terminal_input_status"]=new("pao_terminal","input_status"), ["terminal_connect"]=new("pao_terminal","connect"), ["terminal_status"]=new("pao_terminal","status"),
         ["terminal_disconnect"]=new("pao_terminal","disconnect"), ["terminal_reconnect"]=new("pao_terminal","reconnect"),
+        ["terminal_hold"]=new("pao_terminal","hold"), ["terminal_resume"]=new("pao_terminal","resume"),
+        ["terminal_configure"]=new("pao_terminal","configure"), ["terminal_handoff"]=new("pao_terminal","handoff"), ["terminal_receipt"]=new("pao_terminal","receipt"),
         ["terminal_close"]=new("pao_terminal","close"), ["terminal_read"]=new("pao_terminal","read"),
         ["terminal_send"]=new("pao_terminal","send"), ["terminal_input"]=new("pao_terminal","input"),
+        ["terminal_execute"]=new("pao_terminal","execute"),
         ["terminal_recall"]=new("pao_terminal","recall"), ["terminal_repeat"]=new("pao_terminal","repeat"),
         ["terminal_resize"]=new("pao_terminal","resize"), ["terminal_interrupt"]=new("pao_terminal","interrupt"), ["terminal_screen"]=new("pao_terminal","screen"),
         ["app_start"]=new("pao_app","start"), ["app_status"]=new("pao_app","status"), ["app_stop"]=new("pao_app","stop"), ["app_inventory"]=new("pao_app","inventory"), ["app_release"]=new("pao_app","release"),
@@ -708,7 +726,7 @@ internal static class UnifiedToolCatalog
         agentOutput=outputs.Length==0||outputs[0].Value.GetString()=="agent";
         if(!arguments.TryGetProperty("op",out var selector)||selector.ValueKind!=JsonValueKind.String)return false;
         var action=selector.GetString();if(action is null||!Routes.TryGetValue(action,out var route)||!ToolCatalog.Names.TryGetValue(route.Tool,out var resolvedOperation)||resolvedOperation is null)return false;operation=resolvedOperation;
-        if((action=="proc_threads"||action.StartsWith("app_",StringComparison.Ordinal)||action.StartsWith("terminal_",StringComparison.Ordinal)||action.StartsWith("registry_",StringComparison.Ordinal)||action.StartsWith("certificate_",StringComparison.Ordinal)||action.StartsWith("windows_service_",StringComparison.Ordinal)||action.StartsWith("installed_program_",StringComparison.Ordinal)||action.StartsWith("connection_profile_",StringComparison.Ordinal)||action.StartsWith("windows_task_",StringComparison.Ordinal)||action.StartsWith("windows_device_",StringComparison.Ordinal)||action.StartsWith("windows_network_",StringComparison.Ordinal)||action.StartsWith("windows_account_",StringComparison.Ordinal)||action is "job_stat" or "job_wait"||arguments.EnumerateObject().Any(property=>property.Name=="wait"))&&arguments.EnumerateObject().GroupBy(property=>property.Name,StringComparer.Ordinal).Any(group=>group.Count()>1))return false;
+        if((action=="proc_threads"||action.StartsWith("app_",StringComparison.Ordinal)||action.StartsWith("terminal_",StringComparison.Ordinal)||action.StartsWith("registry_",StringComparison.Ordinal)||action.StartsWith("certificate_",StringComparison.Ordinal)||action.StartsWith("windows_service_",StringComparison.Ordinal)||action.StartsWith("installed_program_",StringComparison.Ordinal)||action.StartsWith("connection_profile_",StringComparison.Ordinal)||action.StartsWith("windows_task_",StringComparison.Ordinal)||action.StartsWith("windows_device_",StringComparison.Ordinal)||action.StartsWith("windows_network_",StringComparison.Ordinal)||action.StartsWith("windows_account_",StringComparison.Ordinal)||action is "job_stat" or "job_wait" or "job_evidence_export"||arguments.EnumerateObject().Any(property=>property.Name=="wait"))&&arguments.EnumerateObject().GroupBy(property=>property.Name,StringComparer.Ordinal).Any(group=>group.Count()>1))return false;
         var values=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
         // Presentation never enters the operation request, durable job, or idempotency identity.
         foreach(var property in arguments.EnumerateObject())if(property.Name is not("op" or "output"))values[property.Name]=property.Value.Clone();
@@ -797,6 +815,7 @@ internal static class UnifiedToolCatalog
             "pao_net"=>["op","port","max","rid","system","detail"],
             "pao_job" when action=="job_ls"=>["op","max","state","before","after","rid","detail"],
             "pao_job" when action=="job_prune"=>["op","mode","before","max","rid","detail"],
+            "pao_job" when action=="job_evidence_export"=>["op","jid","expected_rid","expected_seq","expected_source","rid","detail"],
             "pao_job" when action=="job_log"=>["op","jid","max","rid","detail"],
             "pao_job" when action is "job_retry" or "job_stat" or "job_wait"=>["op","jid","system","rid","detail"],
             "pao_job"=>["op","jid","rid","detail"],
@@ -895,7 +914,7 @@ internal static class UnifiedToolCatalog
             "service_status"=>new[]{"service","system"},
             "service_start"=>new[]{"service","expect","tmo","system"},
             "service_stop" or "service_restart"=>new[]{"service","expect","pid","start","tmo","system"},
-            "job_stat" or "job_wait" or "job_cancel" or "job_retry" or "job_log"=>new[]{"jid"},
+            "job_stat" or "job_wait" or "job_cancel" or "job_retry" or "job_log" or "job_evidence_export"=>new[]{"jid"},
             "job_prune"=>new[]{"mode","before"},
             "feedback_submit"=>new[]{"kind","area","summary"},
             "feedback_get"=>new[]{"fid"},
@@ -945,6 +964,7 @@ internal static class UnifiedToolCatalog
             "job_stat" or "job_wait"=>"ordinary calls observe owner-host jobs; system=true with active connection Full control approval selects metadata-only observation of known Windows-service mutation JIDs in the System Engine; unknown and foreign-family JIDs are not_found; no body/replay/retry/control or routed-store fallback; wait cancellation ends observation only",
             "job_ls"=>"max is 1..100; optional state, UTC before, and sequence after filter bounded history metadata; child output and detail are omitted",
             "job_prune"=>"owner host only; mode=details compacts old terminal payloads, mode=discard_unresolved explicitly retires old inactive uncertain history; before is a required UTC cutoff, max is 1..256; request identities remain and old commands are never replayed",
+            "job_evidence_export"=>"ordinary owner only; one original jid; optional expected_rid, positive Int64 expected_seq as canonical decimal string, and lowercase32hex expected_source pin the exact source; <=4096 UTF8-byte version1 envelope includes canonical safe projection and domain-separated digest, never raw data/output/paths/failure detail; detail/output never broaden it; logical database identity is not anti-clone/rollback proof; no retention lease, ACK, replay or observer row",
             "job_cancel"=>"queued-unstarted cancellation returns ok=true, state=canceled, cancel_applied=true; cancellation after dispatch begins returns recovery attention",
             "job_log"=>"jid selects one retained receipt; max is 256..65536 UTF-8 bytes and defaults to 16384; returns bounded out/err_tail only when retained, plus exit and truncation facts",
             "ui_status"=>"runs through the authenticated signed-in owner host; reports registration-free provider readiness without paths or secrets",
@@ -963,13 +983,16 @@ internal static class UnifiedToolCatalog
         };
         if(fields.Contains("wait",StringComparer.Ordinal))
             constraints+="; wait is boolean and defaults to true; wait=false acknowledges durable admission, not completion; inspect jid with job_stat/job_wait/job_log; system=true with wait=false is rejected";
-        var examples=Example(action);
+        constraints+="; examples are static argument-shape templates: replace paths, registrations and identities, and follow the selected operation's closed contract for text bodies; examples do not prove runtime readiness";
+        var examples=Example(action,required);
         data=new Dictionary<string,object?>{{"local",true},{"name",action},{"tool",route.Tool},{"allowed",fields},{"required",required},{"constraints",constraints},{"mcp_output","Omitted output or output=agent returns requested results without routine receipt headers. Accepted/running work keeps its jid; failure and partial results keep needed recovery evidence. Selected job inspection unwraps the original result; detail=true requests its complete original receipt. Small run/pwsh/recipe/Git stdout remains an untrusted string, capped at 4096 UTF-8 bytes with explicit clipping and retained-log availability. Use output=structured explicitly for the complete legacy receipt. CLI output is unchanged."},{"mcp_example",examples.Mcp},{"cli_example",examples.Cli}};
         return true;
     }
 
-    private static (string Mcp,string Cli) Example(string action)=>action switch
+    private static (string Mcp,string Cli) Example(string action,string[] required)
     {
+        var example=action switch
+        {
         "proc_threads"=>("{\"op\":\"proc_threads\",\"pid\":42,\"start\":\"2026-11-20T18:14:00.0000000Z\",\"max\":64,\"output\":\"agent\"}","pao proc threads pid=42 start=2026-11-20T18:14:00.0000000Z max=64"),
         "app_start"=>("{\"op\":\"app_start\",\"cfg\":\"integrator\",\"name\":\"dev-integrator\",\"ws\":\"project\",\"cwd\":\"C:\\\\work\\\\app\",\"output\":\"agent\"}","pao app start integrator dev-integrator ws=project cwd=C:\\work\\app -- --development"),
         "app_status"=>("{\"op\":\"app_status\",\"name\":\"dev-integrator\",\"output\":\"agent\"}","pao app status dev-integrator"),
@@ -982,14 +1005,21 @@ internal static class UnifiedToolCatalog
         "git_status"=>("{\"op\":\"git_status\",\"ws\":\"project\"}","pao git status ws=project"),
         "dotnet_build"=>("{\"op\":\"dotnet_build\",\"src\":\"App.slnx\",\"cfg\":\"Release\",\"ws\":\"project\",\"wait\":false}","pao dotnet build src=App.slnx cfg=Release ws=project wait=false"),
         "dotnet_publish"=>("{\"op\":\"dotnet_publish\",\"src\":\"App.csproj\",\"dst\":\"artifacts/publish\",\"cfg\":\"Release\",\"ws\":\"project\"}","pao dotnet publish src=App.csproj dst=artifacts/publish cfg=Release ws=project"),
+        "dotnet_restore"=>("{\"op\":\"dotnet_restore\",\"src\":\"App.csproj\",\"ws\":\"project\"}","pao dotnet restore App.csproj ws=project"),
+        "dotnet_test" or "dotnet_clean" or "dotnet_pack"=>(JsonSerializer.Serialize(new { op=action,src="App.csproj",cfg="Release",ws="project" }),$"pao dotnet {action[7..]} App.csproj cfg=Release ws=project"),
+        "pwsh"=>(JsonSerializer.Serialize(new { op="pwsh",src="tools/Example.ps1",arg=new[]{"-Name","value"},cwd=@"C:\work\project",tmo=60 }),"pao pwsh tools/Example.ps1 cwd=C:\\work\\project tmo=60 -- -Name value"),
+        "run"=>(JsonSerializer.Serialize(new { op="run",cfg="registered-tool",arg=new[]{"--version"},cwd=@"C:\work\project",tmo=30 }),"pao run registered-tool cwd=C:\\work\\project tmo=30 -- --version"),
+        "wr"=>("{\"op\":\"wr\",\"dst\":\"output/example.txt\",\"text\":\"Example text.\",\"ws\":\"project\"}","pao wr output/example.txt ws=project --stdin"),
+        "sha"=>("{\"op\":\"sha\",\"src\":\"input/example.txt\",\"ws\":\"project\"}","pao sha input/example.txt ws=project"),
         "ls"=>("{\"op\":\"ls\",\"src\":\".\",\"ws\":\"project\",\"max\":48}","pao ls . ws=project max=48"),
         "search"=>("{\"op\":\"search\",\"src\":\".\",\"pattern\":\"TODO\",\"recur\":true,\"fmt\":\"literal\",\"ws\":\"project\",\"max\":200}","pao search . pattern=TODO recur=true fmt=literal ws=project max=200"),
-        "job_stat" or "job_wait" => (JsonSerializer.Serialize(new { op = action, jid = new string('0', 32) }), $"pao job {action[4..]} {new string('0', 32)}"),
+        "job_stat" or "job_wait" or "job_evidence_export" => (JsonSerializer.Serialize(new { op = action, jid = "0123456789abcdef0123456789abcdef" }), $"pao job {action[4..]} 0123456789abcdef0123456789abcdef"),
         "job_ls"=>("{\"op\":\"job_ls\",\"max\":50}","pao job ls max=50"),
         "job_prune"=>("{\"op\":\"job_prune\",\"mode\":\"details\",\"before\":\"2020-01-01T00:00:00Z\",\"max\":128}","pao job prune mode=details before=2020-01-01T00:00:00Z max=128"),
         "job_log"=>("{\"op\":\"job_log\",\"jid\":\"0123456789abcdef0123456789abcdef\",\"max\":16384,\"output\":\"agent\"}","pao job log 0123456789abcdef0123456789abcdef max=16384"),
         "service_status"=>("{\"op\":\"service_status\",\"service\":\"PegasusCerebral\",\"system\":true}","pao service status PegasusCerebral system=true"),
-        "service_stop"=>("{\"op\":\"service_stop\",\"service\":\"PegasusCerebral\",\"expect\":\"running\",\"pid\":4242,\"start\":\"2026-09-29T12:34:56.0000000Z\",\"system\":true}","pao service stop PegasusCerebral expect=running pid=4242 start=2026-09-29T12:34:56.0000000Z system=true"),
+        "service_start"=>("{\"op\":\"service_start\",\"service\":\"PegasusCerebral\",\"expect\":\"stopped\",\"tmo\":30,\"system\":true}","pao service start PegasusCerebral expect=stopped tmo=30 system=true"),
+        "service_stop" or "service_restart"=>(JsonSerializer.Serialize(new { op=action,service="PegasusCerebral",expect="running",pid=4242,start="2026-09-29T12:34:56.0000000Z",tmo=30,system=true }),$"pao service {action[8..]} PegasusCerebral expect=running pid=4242 start=2026-09-29T12:34:56.0000000Z tmo=30 system=true"),
         "feedback_submit"=>("{\"op\":\"feedback_submit\",\"kind\":\"bug\",\"area\":\"mcp-schema\",\"summary\":\"Reject message needs the invalid field\"}","pao feedback submit bug mcp-schema \"Reject message needs the invalid field\""),
         "feedback_ls"=>("{\"op\":\"feedback_ls\",\"status\":\"open\",\"max\":25}","pao feedback ls status=open max=25"),
         "diag"=>("{\"op\":\"diag\",\"detail\":true}","pao diag detail=true"),
@@ -1002,7 +1032,36 @@ internal static class UnifiedToolCatalog
         "nsis_validate"=>("{\"op\":\"nsis_validate\",\"src\":\"setup/AgentOps.nsi\",\"ws\":\"project\",\"tmo\":60}","pao nsis validate setup/AgentOps.nsi ws=project tmo=60"),
         "nsis_build"=>("{\"op\":\"nsis_build\",\"src\":\"setup/AgentOps.nsi\",\"dst\":\"artifacts/AgentOps-Setup.exe\",\"ws\":\"project\",\"tmo\":120}","pao nsis build setup/AgentOps.nsi artifacts/AgentOps-Setup.exe ws=project tmo=120"),
         _=>($"{{\"op\":\"{action}\"}}",$"pao help {action}")
-    };
+        };
+        // The selected contract, not an independently maintained example list,
+        // determines which top-level fields every shape template must contain.
+        var request=JsonNode.Parse(example.Item1) as JsonObject
+            ??throw new InvalidOperationException("The PAO example is not an object.");
+        foreach(var field in required)
+            if(!request.ContainsKey(field))request[field]=RequiredExampleValue(field,action);
+        return(request.ToJsonString(),example.Item2);
+    }
+
+    private static JsonNode RequiredExampleValue(string field,string action)
+    {
+        object value=field switch
+        {
+            "src"=>action.StartsWith("dotnet_",StringComparison.Ordinal)?"App.csproj":"input/example.txt",
+            "dst"=>"output/example.txt", "text"=>action.StartsWith("admin_",StringComparison.Ordinal)?"{}":action=="patch"?"--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-Previous text.\n+Example text.\n":"Example text.",
+            "old"=>"Previous text.", "enc"=>"utf8", "name"=>action=="help"?"read_lines":"example", "cfg"=>"reviewed-scope",
+            "rec"=>"registered-recipe", "fid" or "aid"=>"0123456789abcdef0123456789abcdef", "status"=>"open",
+            "jid"=>"0123456789abcdef0123456789abcdef", "epoch"=>"fedcba9876543210fedcba9876543210",
+            "rid"=>"reviewed-request", "sha"=>new string('a',64), "system"=>true,
+            "service"=>"PegasusCerebral", "expect"=>action=="service_start"?"stopped":"running",
+            "pid"=>4242, "start"=>"2026-09-29T12:34:56.0000000Z", "tmo"=>30,
+            "hwnd"=>"0x0000000000012345", "ctrl"=>"0x0000000000012350",
+            "x" or "y"=>0, "width"=>640, "height"=>480, "line" or "count"=>1,
+            "mode"=>"details", "before"=>"2020-01-01T00:00:00Z",
+            "kind"=>"bug", "area"=>"example", "summary"=>"Example observation.", "pattern"=>"TODO", "title"=>"Example window",
+            _=>throw new InvalidOperationException("A required PAO example field has no static shape value.")
+        };
+        return JsonSerializer.SerializeToNode(value)!;
+    }
 
     private static object S(string description)=>new{type="string",description};
     private static object B(string description)=>new{type="boolean",description};
@@ -1019,7 +1078,7 @@ internal static class UnifiedToolCatalog
                 properties=new
                 {
                     op=new{type="string",@enum=Routes.Keys.ToArray(),description="fixed operation selector"},
-                    epoch=S("exact application inventory host epoch or original exclusive maintenance interval epoch for admin_end"),cursor=new{type=new[]{"string","integer"},description="opaque application inventory cursor (string), or terminal absolute byte cursor"},sid=S("exact owner-host local terminal handle"),cid=S("stored terminal command reference for intentional new-attempt repeat"),iid=S("exact terminal input id; input_status defaults to last input"),original_rid=S("original submitted RID for exact input_status recovery after a lost reply"),
+                    epoch=S("exact application inventory host epoch or original exclusive maintenance interval epoch for admin_end"),cursor=new{type=new[]{"string","integer"},description="opaque application inventory cursor (string), or terminal absolute byte cursor"},sid=S("exact owner-host local terminal handle; receipt can select its retained metadata after owner loss"),cid=S("stored terminal command reference for intentional new-attempt repeat"),iid=S("exact terminal input id for status/receipt, or current holdId for explicit resume"),original_rid=S("original submitted RID for exact input_status or metadata receipt recovery after a lost reply"),
                     aid=new{type="string",pattern="^[a-f0-9]{32}$",description="exact owned application generation; required for app_stop and optional expected terminal generation for explicit app_start restart"},
                     output=new{type="string",@enum=new[]{"agent","structured"},@default="agent",description="Omitted or agent returns requested results without duplicate structuredContent. Structured explicitly requests the complete legacy receipt. MCP presentation only; CLI is unchanged."},
                     src=S("source or input path; for .NET use the solution or project path"),dst=S("exact destination or target path"),pol=new{type="string",@enum=new[]{"fail","replace","skip","clean"}},
@@ -1033,7 +1092,7 @@ internal static class UnifiedToolCatalog
                     ignore_case=B("case-insensitive comparison"),include=S("simple included file pattern"),text=new{type="string",maxLength=OperationRequest.MaxBodyBytes},name=S("workspace alias for ctx_add or advertised operation name for help"),
                     fid=new{type="string",pattern="^F[0-9A-Fa-f]{16}$"},kind=new{type="string",@enum=new[]{"bug","feature","improvement","docs","usability","performance","other"}},area=new{type="string",pattern="^[A-Za-z0-9._-]{1,64}$"},
                     summary=new{type="string",maxLength=FeedbackOperations.MaxSummaryBytes},notes=new{type="string",maxLength=FeedbackOperations.MaxNotesBytes},status=new{type="string",@enum=new[]{"open","planned","deferred","done","declined"}},after=N(0,int.MaxValue),
-                    state=S("job history state or unresolved"),before=S("job history UTC cutoff ending in Z"),mode=S("operation-specific mode; job_prune uses details or discard_unresolved"),
+                    expected_rid=S("exact original request id pin for evidence export"),expected_seq=S("positive Int64 canonical decimal string pin"),expected_source=S("lowercase32hex logical source incarnation pin"),state=S("job history state or unresolved"),before=S("job history UTC cutoff ending in Z"),mode=S("operation-specific mode; job_prune uses details or discard_unresolved"),
                     title=new{type="string",maxLength=4096},window_text=new{type="string",maxLength=4096},match=new{type="string",@enum=new[]{"exact","contains"}},hwnd=new{type="string",pattern="^0x[0-9A-Fa-f]{1,16}$"},ctrl=new{type="string",pattern="^0x[0-9A-Fa-f]{1,16}$"},control_class=new{type="string",maxLength=256},instance=N(1,128),x=N(-32768,32768),y=N(-32768,32768),width=N(1,16384),height=N(1,16384),button=new{type="string",@enum=new[]{"left","right","middle"}}
                 },
                 required=new[]{"op"},additionalProperties=false
@@ -1056,7 +1115,7 @@ internal static class PaoScalarInput
         "recur", "permanent", "allow_root_target", "follow_links", "overwrite", "op", "old", "line", "count", "port", "pid", "start",
         "name", "service", "expect", "label", "rec", "pattern", "type", "mode", "ignore_case", "include", "fmt", "fid", "kind", "area",
         "summary", "notes", "status", "after", "before", "state", "title", "window_text", "match", "hwnd", "ctrl", "control_class", "instance", "x", "y",
-        "width", "height", "button"
+        "width", "height", "button", "expected_rid", "expected_seq", "expected_source"
     };
     // Scalar normalization also serves MCP/body selectors which are not CLI
     // assignments. Keep that exact extra vocabulary separate from CLI syntax.
@@ -1161,7 +1220,7 @@ internal static class ToolCatalog
             "pao_rm" => new[] { "dst","permanent","ws","cwd","rid","system" },
             "pao_zip" => new[] { "op","src","dst","pol","ws","cwd","rid","system" },
             "pao_pwsh" => new[] { "src", "arg", "tmo", "ws", "cwd", "rid" },
-            "pao_job" => new[] { "op", "jid", "max", "mode", "before", "state", "after", "rid", "system" },
+            "pao_job" => new[] { "op", "jid", "max", "mode", "before", "state", "after", "rid", "system", "expected_rid", "expected_seq", "expected_source" },
             "pao_feedback" => new[] { "op", "fid", "kind", "area", "summary", "notes", "status", "after", "max", "rid" },
             "pao_diag" => new[] { "detail", "rid", "system" },
             "pao_rd" => new[] { "src","enc","ws","cwd","rid","system" },
@@ -1284,7 +1343,7 @@ internal static class ToolCatalog
             "pao_patch"=>new[]{"sha","enc"},
             "pao_rm"=>new[]{"dst","permanent"},
             "pao_zip"=>new[]{"op","src","dst","pol"},
-            "pao_job"=>new[]{"op","jid","max","mode","before","state","after"},
+            "pao_job"=>new[]{"op","jid","max","mode","before","state","after","expected_rid","expected_seq","expected_source"},
             "pao_feedback"=>new[]{"op","fid","kind","area","summary","notes","status","after","max"},
             "pao_proc"=>new[]{"op","pid","start","tmo","max","pattern"},
             "pao_service"=>new[]{"op","service","expect","pid","start","tmo"},
@@ -1375,7 +1434,10 @@ internal static class ToolCatalog
     private static bool ValidJob(IReadOnlyDictionary<string,string> values)
     {
         var action=values.GetValueOrDefault("op");
-        if(action is not("stat" or "wait" or "ls" or "cancel" or "retry" or "log" or "prune"))return false;
+        if(action is not("stat" or "wait" or "ls" or "cancel" or "retry" or "log" or "prune" or "evidence_export"))return false;
+        if(action=="evidence_export") return values.Keys.All(key=>key is "op" or "jid" or "expected_rid" or "expected_seq" or "expected_source" or "rid" or "detail" or "quiet") &&
+            JobEvidenceExportContract.ValidRequest(new(values.GetValueOrDefault("jid")??"", values.GetValueOrDefault("expected_rid"), values.GetValueOrDefault("expected_seq"), values.GetValueOrDefault("expected_source")));
+        if(values.Keys.Any(key=>key is "expected_rid" or "expected_seq" or "expected_source"))return false;
         if(action is not("ls" or "prune")&&!values.ContainsKey("jid"))return false;
         if(PaoProgram.RequestsSystem(values)&&action is not ("retry" or "stat" or "wait"))return false;
         if(PaoProgram.RequestsSystem(values)&&action is "stat" or "wait")
@@ -1511,7 +1573,7 @@ internal static class ToolCatalog
         Tool("pao_cp", "Copy to the exact destination with fail, replace, skip, or destructive clean policy.", new { src=S("exact source"), dst=S("exact destination"), pol=new { type="string", @enum=new[]{"fail","replace","skip","clean"} }, ws=S("workspace alias"), cwd=S("caller working directory"), system=SystemIntent(), rid=S("idempotency id") }, ["src","dst"]),
         Tool("pao_sha", "Compute SHA-256 for a file.", new { src=S("file path"), ws=S("workspace alias"), cwd=S("caller working directory"), system=SystemIntent(), rid=S("receipt id") }, ["src"]),
         Tool("pao_pwsh", "Run one existing ps1 with PowerShell 7 and separately typed arguments.", new { src=S("ps1 path"), arg=new { type="array", items=new { type="string" }, maxItems=256 }, tmo=new { type="integer", minimum=1, maximum=3600 }, ws=S("workspace alias"), cwd=S("working directory"), rid=S("idempotency id") }, ["src"]),
-        Tool("pao_job", "List bounded job metadata, inspect, wait, cancel, explicitly retry, prune old payloads, or read a bounded log tail. system=true with active Full control approval on stat/wait observes only existing Windows-service mutation JIDs in the System Engine; no replay or control. Pruning uses the ordinary owner host and preserves request identities.", new { op=new{type="string",@enum=new[]{"stat","wait","ls","cancel","retry","log","prune"}}, jid=S("job id; omitted for ls and prune"), max=new{type="integer",minimum=1,maximum=65536,description="ls count is 1..100; prune batch is 1..256; log tail bytes are 256..65536"}, mode=S("prune uses details or discard_unresolved"), before=S("required UTC cutoff for prune; optional for ls"), state=S("ls state or unresolved"), after=new{type="integer",minimum=0,maximum=int.MaxValue}, system=SystemIntent(), rid=S("idempotency id; retry uses it for the fresh job") },["op"]),
+        Tool("pao_job", "List bounded job metadata, inspect, wait, cancel, explicitly retry, prune old payloads, or read a bounded log tail. system=true with active Full control approval on stat/wait observes only existing Windows-service mutation JIDs in the System Engine; no replay or control. Pruning uses the ordinary owner host and preserves request identities. evidence_export is one bounded safe projection, never raw detail or retention protection.", new { op=new{type="string",@enum=new[]{"stat","wait","ls","cancel","retry","log","prune","evidence_export"}}, expected_rid=S("original RID pin for safe export"),expected_seq=S("positive Int64 decimal text pin"),expected_source=S("logical source incarnation pin"),jid=S("job id; omitted for ls and prune"), max=new{type="integer",minimum=1,maximum=65536,description="ls count is 1..100; prune batch is 1..256; log tail bytes are 256..65536"}, mode=S("prune uses details or discard_unresolved"), before=S("required UTC cutoff for prune; optional for ls"), state=S("ls state or unresolved"), after=new{type="integer",minimum=0,maximum=int.MaxValue}, system=SystemIntent(), rid=S("idempotency id; retry uses it for the fresh job") },["op"]),
         Tool("pao_diag", "Return bounded local diagnostics; system=true with active Full control approval selects the fixed System diagnostic action.", new { detail=B("include bounded detail"), system=SystemIntent(), rid=S("receipt id") })
         ,Tool("pao_rd","Read recognized text without changing bytes.",new {src=S("source"),enc=S("encoding"),ws=S("workspace"),cwd=S("cwd"),system=SystemIntent(),rid=S("rid")},["src"])
         ,Tool("pao_wr","Atomically write text or replace an exact literal while preserving recognized encoding.",new {op=new{type="string",@enum=new[]{"write","replace"}},dst=S("target"),old=S("literal required for replace"),count=new{type="integer",minimum=0},sha=S("expected preimage sha"),enc=S("encoding"),text=new{type="string",maxLength=OperationRequest.MaxBodyBytes},ws=S("workspace"),cwd=S("cwd"),rid=S("rid")},["dst","text"])
@@ -1565,15 +1627,29 @@ internal static class TerminalToolCatalog
 
     internal static IReadOnlyDictionary<string,object?> Help(string action,string op,string[] fields)
     {
-        var required=op=="list"?Array.Empty<string>():op=="connect"?new[]{"name"}:op is "send" or "input"?new[]{"sid","text"}:
-            op=="repeat"?new[]{"sid","cid"}:op=="resize"?new[]{"sid","width","height"}:new[]{"sid"};
+        var required=op=="list"?Array.Empty<string>():op=="connect"?new[]{"name"}:op is "send" or "execute" or "input" or "configure" or "handoff"?new[]{"sid","text"}:
+            op=="repeat"?new[]{"sid","cid"}:op=="resume"?new[]{"sid","iid"}:op=="resize"?new[]{"sid","width","height"}:new[]{"sid"};
         var help=new Dictionary<string,object?>{
             ["name"]=action,["allowed"]=fields,["required"]=required,
-            ["constraints"]="Local signed-in unelevated owner host only. Real Windows ConPTY; PowerShell7 profile. Host-lifetime RAM: 8 active/32 retained sessions, 1MiB output/session, 64 saved NONSECRET commands/256 attempts. list returns only bounded owned sid/name/state metadata; detail adds cached PID/start. No disk transcript or job recovery; Host restart/reboot ends these shells. Read max4..65536 bytes(default4096); raw base64 preserves bytes. Closed/exited generations can be explicitly release-d to reclaim capacity; active/unknown generations cannot. Screen projection unsupported. send remembers nonsecret single-line text; input is unremembered; CLI send/input use --stdin. Reads/reconnect never send input. repeat cid creates a new attempt. Input delivered is not completion. cwd is not shell confinement. Root/elevation/remote unavailable.",
+            ["constraints"]="Local signed-in unelevated owner host only; real Windows ConPTY/PowerShell7. RAM:8 active/32 retained sessions,1MiB output,64 NONSECRET commands/256 attempts. Compact defaults; list detail adds cached process identity and configured labels. status detail exposes epoch/generation, launch cwd (current interactive cwd unverified), pending input, job cleanup/exit/output facts and counters; cursor adds caller-relative unread metadata. hold blocks new input/control; resume requires iid=current holdId, reconnect never clears it. execute tracks NONSECRET PowerShell code in the original shell through a PID-checked local control channel and output boundary; query input_status for completion/exit/outputThroughCursor. Descendants/external effects remain unverified. send/input stay completion unknown; input is not remembered. CLI body operations use --stdin. configure receives version1 JSON taskId/purpose/phase/approvalRef labels and optional retainReceipts; labels grant no authority. Opt-in body-free receipts:1024 records/7days, no command/transcript/environment; receipt requires iid OR original_rid, never both, and never reopens a lost epoch. Missing metadata never proves nonexecution. handoff receives version1 JSON toTaskId/optional summary; returns a held body-free snapshot and clears old approvalRef, same-owner coordination only. Read max4..65536(default4096); base64 exact application bytes; detail adds range/count/SHA256. No automatic replay, background raw logging, remote/admin provider or viewport. Host restart ends shells; known receipt outcomes may survive. Session settled is distinct from arbitrary-command completion.",
             ["mcp_output"]="Requested payload only, including default/structured mode; no routine receipt or preheader.",
             ["cli_example"]="pao terminal "+op+(op=="list"?"":op=="connect"?" NAME cwd=C:\\work":" SID")+(TerminalContract.HasBody(op)?" --stdin":"")
         };
-        if(op=="list")help["mcp_example"]=new{op=action};
+        // Handles and command IDs are synthetic shape values, never an owned live
+        // session. Each specialized operation still advertises its complete input.
+        var example=new Dictionary<string,object?>{{"op",action}};
+        if(op=="connect")example["name"]="example-shell";
+        else if(op!="list")example["sid"]="0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210";
+        if(TerminalContract.HasBody(op))example["text"]="Write-Output 'example'";
+        if(op=="configure")example["text"]="{\"version\":1,\"taskId\":\"example-task\",\"purpose\":\"local build\",\"retainReceipts\":true}";
+        if(op=="handoff")example["text"]="{\"version\":1,\"toTaskId\":\"next-task\",\"summary\":\"Observe the current operation before resuming\"}";
+        if(op=="receipt")example["original_rid"]="original-request-id";
+        if(op=="repeat")example["cid"]="0123456789abcdef0123456789abcdef";
+        if(op=="resume")example["iid"]="0123456789abcdef0123456789abcdef";
+        if(op=="resume")help["cli_example"]=(string)help["cli_example"]!+" iid=0123456789abcdef0123456789abcdef";
+        if(op=="receipt")help["cli_example"]=(string)help["cli_example"]!+" original_rid=original-request-id";
+        if(op=="resize"){example["width"]=120;example["height"]=30;}
+        help["mcp_example"]=example;
         return help;
     }
 }

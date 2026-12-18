@@ -133,7 +133,13 @@ internal static class AuthenticodePublisher
     private const int CertEUntrustedRoot=unchecked((int)0x800B0109);
     private const int CertEChaining=unchecked((int)0x800B010A);
 
-    public static string ReadValidPublisher(string path)
+    public static string ReadValidPublisher(string path) => ReadPublisher(path, requireTrustedChain: false);
+
+    // Desktop enrollment requires trusted code as well as an exact publisher;
+    // preserve the historical service-mode policy for its separate endpoint.
+    public static string ReadTrustedPublisher(string path) => ReadPublisher(path, requireTrustedChain: true);
+
+    private static string ReadPublisher(string path, bool requireTrustedChain)
     {
         X509Certificate2 signer;
         try
@@ -152,7 +158,7 @@ internal static class AuthenticodePublisher
             var usage=signer.Extensions.OfType<X509KeyUsageExtension>().SingleOrDefault();
             if(usage is not null&&(usage.KeyUsages&X509KeyUsageFlags.DigitalSignature)==0)throw new AgentOpsException("application_signature");
             var status=WinTrust.Verify(path);
-            if(status is not(TrustSuccess or CertEUntrustedRoot or CertEChaining))throw new AgentOpsException("application_signature");
+            if(requireTrustedChain ? status != TrustSuccess : status is not(TrustSuccess or CertEUntrustedRoot or CertEChaining))throw new AgentOpsException("application_signature");
             var thumbprint=signer.Thumbprint?.Replace(" ",string.Empty,StringComparison.Ordinal).ToUpperInvariant();
             if(string.IsNullOrWhiteSpace(thumbprint)||thumbprint.Length%2!=0)throw new AgentOpsException("application_signature");
             return thumbprint;

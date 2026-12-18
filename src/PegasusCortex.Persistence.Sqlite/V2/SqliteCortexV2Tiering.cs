@@ -140,7 +140,9 @@ public sealed partial class SqliteCortexV2Store
         bool rehydrate, bool admitted, CancellationToken cancellationToken)
     {
         var records = FreezeTieringRequest(request);
-        var budget = request.RotationGuard?.Budget;
+        var budget = request.RotationGuard?.Budget ??
+            (!rehydrate && request.RotationGuard is null
+                ? new SqliteCortexPayloadMetadataBudget(65536, cancellationToken) : null);
         if (!admitted)
             throw new InvalidOperationException("Payload tier mutations require explicit opt-in.");
         await InitializeAsync(requireExisting: true, cancellationToken).ConfigureAwait(false);
@@ -160,6 +162,22 @@ public sealed partial class SqliteCortexV2Store
                 throw new InvalidOperationException("Payload offload requires the explicit schema-3 upgrade.");
             if (!rehydrate && request.RotationGuard is { } rotation)
                 await RequireRotationSelectionAsync(connection, transaction, records, rotation, cancellationToken).ConfigureAwait(false);
+            else if (!rehydrate)
+            {
+                // Explicit offload keeps the same incoming-reference protection
+                // as automatic rotation. Rehydration remains a recovery route.
+                try
+                {
+                    foreach (var group in records.GroupBy(record => record.Namespace, StringComparer.Ordinal))
+                        if ((await FindRotationReferenceBlockersAsync(connection, transaction, group.Key,
+                            group.ToArray(), cancellationToken, budget).ConfigureAwait(false)).Count != 0)
+                            throw new InvalidOperationException("payload_tiering_references_protected");
+                }
+                catch (SqliteCortexPayloadBudgetExceededException error)
+                {
+                    throw new InvalidOperationException("payload_tiering_metadata_budget_exhausted", error);
+                }
+            }
             var hashes = new HashSet<string>(StringComparer.Ordinal);
             var revisions = 0;
             foreach (var record in records)
@@ -316,10 +334,10 @@ public sealed partial class SqliteCortexV2Store
             reader.GetString(14) != reader.GetString(5) || reader.GetInt64(15) != 0 ||
             reader.IsDBNull(2) || Enumerable.Range(6, 7).Any(reader.IsDBNull) ||
             requireArchived && (reader.GetInt64(3) != 0 ||
-                !SqliteCortexV2OperationalStore.IsArchivedForPayloadTiering(record.Kind, reader.GetString(2))))
+                !SqliteCortexV2OperationalStore.IsArchivedForPayloadTiering(record.Namespace, record.Kind, reader.GetString(2))))
             throw new InvalidOperationException("The exact tiering precondition is unavailable or changed.");
         if (!requireArchived)
-            _ = SqliteCortexV2OperationalStore.ReadPayloadLifecycle(record.Kind, reader.GetString(2));
+            _ = SqliteCortexV2OperationalStore.ReadPayloadLifecycle(record.Namespace, record.Kind, reader.GetString(2));
         var tags = reader.GetString(7);
         var candidate = new SqliteCortexV2AppendRequest(record.Namespace, record.Kind, record.RecordId,
             record.ExpectedHeadRevision - 1, reader.GetString(11), reader.GetString(10), reader.GetString(9),

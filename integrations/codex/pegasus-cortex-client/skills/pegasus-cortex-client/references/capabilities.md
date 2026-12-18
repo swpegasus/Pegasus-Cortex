@@ -63,6 +63,19 @@ Windows filesystem, hashing, archive, process, diagnostic, registered
 PowerShell, and installed-Cortex-CLI work. Use direct Cortex MCP tools for
 semantic task and knowledge operations.
 
+Ask selected operation help for its allowed and required fields. Examples are
+static argument-shape templates; replace their paths, registrations and process
+identities, and use the operation's closed contract for JSON text bodies. Pass
+argument arrays as separate strings, `tmo` in seconds and JSON booleans as booleans.
+A `ws` value is a registered alias, while `cwd` is a working-directory path.
+
+Omitted `output` or `output=agent` returns useful results without routine receipt
+headers. A completed success need not contain `OK <jid>`; accepted/running work,
+failures, partial outcomes and truncation retain the needed follow-up evidence.
+Use `output=structured` for the full receipt and selected `detail=true` for retained
+detail. CLI `--json` is unchanged. Read omitted job output instead of executing
+the operation again to recover it.
+
 Invoke the installed Cortex executable through a verified registered AgentOps
 tool definition with an admitted working directory, bounded timeout, and one
 separate argument value per argument. Preserve the PAO receipt, then require the
@@ -76,7 +89,8 @@ components without explicit authorization.
 Long ordinary user mutations support `wait=false` (JSON boolean, CLI
 `wait=false`): admission returns an accepted JID, not completion. Omit it for
 synchronous compatibility. Discover support through the live selector schema;
-root, interactive UI, service lifecycle and application lifetime are excluded.
+System work, interactive UI and application lifetime are excluded from this
+generic deferred contract; service controls advertise their own observation rules.
 Use `job_stat` for nonblocking progress, `job_wait` only when ready to wait,
 `job_log` for bounded retained detail and `job_cancel` for the exact owned job.
 JID selects exact job controls; RID is a distinct idempotency identity. No
@@ -98,15 +112,16 @@ read-only PAO operations remain supported.
 The specialized PAO `service` family is deliberately not a generic SCM client.
 `service_status`, `service_start`, `service_stop`, and
 `service_restart` admit only the exact `PegasusCerebral` service through the
-root-authorized LocalSystem broker. Status provides bounded state plus the
+optional LocalSystem broker with explicit `system=true` and this connection's
+active Full control approval. Status provides bounded state plus the
 running PID/start identity. Stop and restart require that exact identity;
 start requires `expect=stopped`; mutation timeouts are 1-120 seconds. No caller
 can supply an executable, command line, machine, or different service name,
-and Cortex's own service is outside this route. Root material is stripped
-before durable queueing and never belongs in receipts or Cortex records.
+and Cortex's own service is outside this route. Root codes are not accepted;
+authorization credentials never belong in arguments, receipts or Cortex records.
 
 The separate `windows_service_<action>` family supports bounded local service
-inspection and control with exact target/preimage checks. Its explicit Root and
+inspection and control with exact target/preimage checks. Its explicit System and
 same-owner UAC routes are independent; neither is an automatic fallback, and
 startup configuration does not start or stop a service. Use current selected
 operation help for the exact body and route. Ordinary owner-Host operations do
@@ -114,6 +129,10 @@ not require the tray window to stay open. Local `terminal_list` and the other
 `terminal_*` operations retain shells only for that owner's lifetime; an MCP
 disconnect can be reattached, while Host restart or reboot does not restore a
 shell. PowerShell 7 is the provisioned terminal prerequisite.
+
+Neither service-control family installs Cortex's optional execution service. Use
+the product's supported setup controls for that installation; do not substitute
+the specialized Cerebral service route or generic SCM mutation.
 
 The current fixed PAO catalog has no HTTP/page-request or download operation.
 Its `net_list` selector inspects local listeners; it does not fetch a URL.

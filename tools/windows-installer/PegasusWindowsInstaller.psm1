@@ -137,7 +137,9 @@ function New-PegasusWindowsInstallerSource {
         [Parameter(Mandatory)][string]$ProductDirectory,
         [string]$OutputExecutable = '',
         [string]$PublisherThumbprint = '',
-        [string]$Provider = 'Microsoft Software Key Storage Provider'
+        [string]$Provider = 'Microsoft Software Key Storage Provider',
+        [string]$PrivateBootstrapGuardDirectory = '',
+        [string]$PrivateBootstrapGuardSha256 = ''
     )
     Assert-PegasusInstallerDefinition -Definition $Definition
     $displayName = $Definition.name
@@ -185,7 +187,26 @@ function New-PegasusWindowsInstallerSource {
     $trustRelative = $Definition.trustPath.Replace('/', '\')
     $launchRelative = $Definition.launchPath.Replace('/', '\')
     $iconRelative = $Definition.iconPath.Replace('/', '\')
-    $maintenanceSetupRelative = 'installer\Setup.exe'
+    $privateBootstrap = -not [string]::IsNullOrWhiteSpace($PrivateBootstrapGuardDirectory)
+    if ($privateBootstrap -or -not [string]::IsNullOrWhiteSpace($PrivateBootstrapGuardSha256)) {
+        if (-not $privateBootstrap -or $Definition.productId -cne 'pegasus.cortex' -or
+            $Definition.payloadLayout -cne 'adjacent' -or $PrivateBootstrapGuardSha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'The private bootstrap requires the exact Cortex adjacent contract and guard digest.'
+        }
+        $guardDirectory = Assert-PegasusInstallerLiteral -Value ([IO.Path]::GetFullPath($PrivateBootstrapGuardDirectory))
+        $guardDll = Join-Path $guardDirectory 'PegasusBootstrap.dll'
+        $item = Get-Item -LiteralPath $guardDll -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $guardDll -Algorithm SHA256).Hash.ToLowerInvariant() -cne $PrivateBootstrapGuardSha256) {
+            throw 'The private bootstrap guard does not match its reviewed digest.'
+        }
+        for ($current = $guardDirectory; $current; $current = Split-Path -Parent $current) {
+            if ((Get-Item -LiteralPath $current -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'The private bootstrap guard directory crosses a reparse point.'
+            }
+        }
+    }
+    $maintenanceSetupRelative = if ($privateBootstrap) { 'installer\PegasusCortexInstaller.exe' } else { 'installer\Setup.exe' }
     $setupDirectory = Split-Path -Parent $setupRelative
     $trustDirectory = Split-Path -Parent $trustRelative
     $payloadLayout = if ($null -ne $Definition.PSObject.Properties['payloadLayout']) {
@@ -208,6 +229,10 @@ payload_location_installed:
   StrCpy $PayloadRoot "$ExistingInstallRoot"
 payload_location_ready:
 '@ } else { '' }
+    if ($privateBootstrap) {
+        # The guard, not EXEDIR, supplies the admitted companion root.
+        $payloadInitialization = '  StrCpy $PayloadRoot "$PayloadSourceRoot\product"'
+    }
     $productPayloadPreparation = if ($adjacentPayload) { @'
   DetailPrint "Using the adjacent uncompressed signed product package."
   IfFileExists "$PayloadRoot\package-manifest.json" product_payload_ready
@@ -219,6 +244,10 @@ product_payload_ready:
   SetOutPath "`$PLUGINSDIR\product"
   File /r "$productLiteral\*"
 "@ }
+    if ($privateBootstrap) {
+        $productPayloadPreparation = $productPayloadPreparation.Replace(
+            'No system change was made.', 'Product setup was not started; a selected trust operation may already have completed.')
+    }
     $trustPayloadPreparation = if ($adjacentPayload) { @'
   IfFileExists "$PayloadRoot\installer\Invoke-PegasusProdAlphaTrust.ps1" trust_payload_ready
   MessageBox MB_ICONSTOP "The signed companion trust files are missing. Keep the complete Cortex setup folder together, then retry. Product setup was not started." /SD IDOK
@@ -869,6 +898,85 @@ obsolete_programs_done:
     $componentIntroduction = if ($Definition.codexGuidance) {
         'The core product is required. Every optional feature below has its own routine and runs only when explicitly selected.'
     } else { 'Install the required product. Publisher trust changes require an explicit selection.' }
+    $guardDirectives = if ($privateBootstrap) { '!addplugindir /x86-unicode "' + $guardDirectory + '"' } else { '' }
+    $guardInit = if ($privateBootstrap) { @'
+  StrCpy $PayloadSourceRoot ""
+  ClearErrors
+  PegasusBootstrap::Admit /NOUNLOAD
+  IfErrors private_guard_refused
+  Pop $PayloadSourceRoot
+  IfErrors private_guard_refused
+  StrCmp $PayloadSourceRoot "" 0 private_guard_ready
+private_guard_refused:
+  MessageBox MB_ICONSTOP "The private installer could not verify its protected setup session. No setup action was started." /SD IDOK
+  SetErrorLevel 8
+  Abort
+private_guard_ready:
+'@ } else { '' }
+    $trustSection = if ($privateBootstrap) { @'
+  DetailPrint "Installing explicitly selected, pinned Pegasus Prod Alpha trust..."
+  StrCpy $1 ""
+  ClearErrors
+  PegasusBootstrap::InstallTrust /NOUNLOAD
+  IfErrors trust_unknown
+  Pop $1
+  IfErrors trust_unknown
+  StrCmp $1 "confirmed" trust_success
+  StrCmp $1 "refused" trust_refused
+trust_unknown:
+  MessageBox MB_ICONSTOP "Trust confirmation was lost or the operation did not complete cleanly. Its outcome is unknown; setup stopped without retrying. Check the trust state before trying again." /SD IDOK
+  SetErrorLevel 8
+  Abort
+trust_refused:
+  MessageBox MB_ICONSTOP "The trust operation was refused before it began. Product setup was not started." /SD IDOK
+  SetErrorLevel 8
+  Abort
+trust_success:
+  StrCpy $TrustInstalledThisRun "1"
+  DetailPrint "Explicit trust operation completed."
+'@ } else { @"
+$trustPayloadPreparation
+  IfFileExists "`$PROGRAMFILES64\PowerShell\7\pwsh.exe" trust_pwsh_present
+  MessageBox MB_ICONSTOP "PowerShell 7 is required for the explicitly selected Prod Alpha trust operation. Product setup was not started."
+  SetErrorLevel 8
+  Abort
+trust_pwsh_present:
+  DetailPrint "Installing explicitly selected, pinned Pegasus Prod Alpha trust before product setup..."
+  ClearErrors
+  ExecWait '"`$PROGRAMFILES64\PowerShell\7\pwsh.exe" -NoLogo -NoProfile -NonInteractive -File "$trustPackageRoot\$trustRelative" -Action Install -PackageRoot "$trustPackageRoot" -InstallRoot "`$INSTDIR" -ComponentId "$productId" -Confirm:`$`$false' `$1
+  IfErrors 0 +2
+  StrCpy `$1 "8"
+  IntCmp `$1 0 trust_success
+  MessageBox MB_ICONSTOP "The explicit trust operation failed closed with code `$1. Product setup was not started."
+  SetErrorLevel `$1
+  Abort
+trust_success:
+  StrCpy `$TrustInstalledThisRun "1"
+  DetailPrint "Explicit trust operation completed."
+"@ }
+    $maintenanceSource = if ($privateBootstrap) { '$PayloadSourceRoot\PegasusCortexInstaller.exe' } else { '$EXEPATH' }
+    $maintenanceCopy = if ($privateBootstrap) { @"
+  StrCpy `$R9 ""
+  ClearErrors
+  PegasusBootstrap::CurrentOuterPath /NOUNLOAD
+  IfErrors maintenance_parent_unknown
+  Pop `$R9
+  IfErrors maintenance_parent_unknown
+  StrCmp `$R9 "" maintenance_parent_unknown
+  StrCmp `$R9 "`$INSTDIR\$maintenanceSetupRelative" maintenance_setup_ready
+  ClearErrors
+  CopyFiles /SILENT "$maintenanceSource" "`$INSTDIR\$maintenanceSetupRelative"
+  IfErrors maintenance_setup_failed maintenance_setup_ready
+maintenance_parent_unknown:
+  MessageBox MB_ICONSTOP "$displayName program files were installed, but setup could not confirm the running maintenance installer. No copy was attempted. Review the setup result before retrying." /SD IDOK
+  SetErrorLevel 8
+  Abort
+"@ } else { @"
+  StrCmp "$maintenanceSource" "`$INSTDIR\$maintenanceSetupRelative" maintenance_setup_ready
+  ClearErrors
+  CopyFiles /SILENT "$maintenanceSource" "`$INSTDIR\$maintenanceSetupRelative"
+  IfErrors maintenance_setup_failed maintenance_setup_ready
+"@ }
     return @"
 Unicode true
 RequestExecutionLevel admin
@@ -894,6 +1002,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) $copyrightYear $publi
 VIAddVersionKey /LANG=1033 "FileDescription" "$displayName unified Prod Alpha installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "$fileVersion"
 $signingDirective
+$guardDirectives
 !include FileFunc.nsh
 !include Sections.nsh
 !include nsDialogs.nsh
@@ -926,6 +1035,7 @@ Var ReadyLocations
 $payloadDeclarations
 $dataDeclarations
 Function .onInit
+$guardInit
   SetRegView 64
   StrCpy "`$InstallMode" "install"
   StrCpy "`$SetupType" "recommended"
@@ -995,24 +1105,7 @@ $featureSelectionCall
 SectionEnd
 
 Section /o "Trust Pegasus Prod Alpha publisher on this machine" SEC_TRUST
-$trustPayloadPreparation
-  IfFileExists "`$PROGRAMFILES64\PowerShell\7\pwsh.exe" trust_pwsh_present
-  MessageBox MB_ICONSTOP "PowerShell 7 is required for the explicitly selected Prod Alpha trust operation. Product setup was not started."
-  SetErrorLevel 8
-  Abort
-trust_pwsh_present:
-  DetailPrint "Installing explicitly selected, pinned Pegasus Prod Alpha trust before product setup..."
-  ClearErrors
-  ExecWait '"`$PROGRAMFILES64\PowerShell\7\pwsh.exe" -NoLogo -NoProfile -NonInteractive -File "$trustPackageRoot\$trustRelative" -Action Install -PackageRoot "$trustPackageRoot" -InstallRoot "`$INSTDIR" -ComponentId "$productId" -Confirm:`$`$false' `$1
-  IfErrors 0 +2
-  StrCpy `$1 "8"
-  IntCmp `$1 0 trust_success
-  MessageBox MB_ICONSTOP "The explicit trust operation failed closed with code `$1. Product setup was not started."
-  SetErrorLevel `$1
-  Abort
-trust_success:
-  StrCpy `$TrustInstalledThisRun "1"
-  DetailPrint "Explicit trust operation completed."
+$trustSection
 SectionEnd
 
 Section "$displayName (required)" SEC_PRODUCT
@@ -1039,10 +1132,7 @@ product_failed_no_trust:
 product_done:
   SetOutPath "`$INSTDIR"
   CreateDirectory "`$INSTDIR\installer"
-  StrCmp `$EXEPATH "`$INSTDIR\$maintenanceSetupRelative" maintenance_setup_ready
-  ClearErrors
-  CopyFiles /SILENT "`$EXEPATH" "`$INSTDIR\$maintenanceSetupRelative"
-  IfErrors maintenance_setup_failed maintenance_setup_ready
+$maintenanceCopy
 maintenance_setup_failed:
   MessageBox MB_ICONSTOP "$displayName program files were installed, but the reusable maintenance setup could not be saved. Databases were preserved; rerun this installer after closing Cortex." /SD IDOK
   SetErrorLevel 8

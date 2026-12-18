@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text;
 using Pegasus.Cortex.Contracts.V2;
+using Pegasus.Cortex.Core.V2;
 
 namespace Pegasus.Cortex.Persistence.File.V2;
 
@@ -11,6 +12,14 @@ public sealed partial class FileCortexV2Store
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
+        // This legacy provider preserves flat records but cannot enforce the
+        // transactional review/eligibility contract. Never silently drop it.
+        if (CortexTaskWorkflowPolicyV2.HasWorkflowInput(command) || CortexProgressPolicyV2.HasProgressInput(command) ||
+            CortexJobEvidencePolicyV2.HasInput(command))
+        {
+            throw new CortexTaskWorkflowExceptionV2("workflow_provider_unsupported",
+                "The File provider cannot enforce managed task workflows; use the operational SQLite provider.");
+        }
         return command.Action switch
         {
             CortexTaskActionV2.List => await ListTasksAsync(command, cancellationToken).ConfigureAwait(false),
@@ -219,6 +228,7 @@ public sealed partial class FileCortexV2Store
         CortexTaskCommandV2 command,
         DateTimeOffset now)
     {
+        RequireUnmanagedFileTask(current);
         if (current.Status == CortexTaskStatusV2.Archived)
             throw new InvalidOperationException("An archived Cortex task cannot be mutated.");
         var task = current with
@@ -300,6 +310,13 @@ public sealed partial class FileCortexV2Store
         }
     }
 
+    private static void RequireUnmanagedFileTask(CortexTaskV2 task)
+    {
+        if (task.Workflow is not null)
+            throw new CortexTaskWorkflowExceptionV2("workflow_provider_unsupported",
+                "The File provider cannot mutate a managed task workflow; use the operational SQLite provider.");
+    }
+
     private static void RequireIncomplete(CortexTaskV2 task)
     {
         if (task.Status == CortexTaskStatusV2.Completed)
@@ -351,5 +368,5 @@ public sealed partial class FileCortexV2Store
         task.PhaseId,
         task.CheckpointSubject is null
             ? null
-            : Excerpt(task.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), task.Provenance.VerifiedSource);
+            : Excerpt(task.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), task.Provenance.VerifiedSource, CortexTaskWorkflowPolicyV2.ToSummary(task.Workflow));
 }

@@ -19,6 +19,8 @@ internal sealed class ConPtyTerminalProcess
     private readonly int _pid;
     private readonly string _start;
     private volatile bool _rootExited;
+    private int? _exitCode;
+    private bool _jobReleased;
     private readonly object _gate = new();
     private nint _console;
     private Task? _cleanup;
@@ -36,6 +38,35 @@ internal sealed class ConPtyTerminalProcess
     }
 
     internal bool IsExited { get { try { return _rootExited || _process.HasExited; } catch (InvalidOperationException) when (_rootExited) { return true; } } }
+
+    internal IReadOnlyDictionary<string, object?> Snapshot()
+    {
+        lock (_gate)
+        {
+            int? ownedProcesses = null;
+            string? observationIssue = null;
+            if (_jobReleased) ownedProcesses = 0;
+            else
+            {
+                try { ownedProcesses = checked((int)_job.LiveProcessCount()); }
+                catch (Exception ex) when (ex is Win32Exception or ObjectDisposedException or AgentOpsException)
+                { observationIssue = "terminal_process_observation_unavailable"; }
+            }
+            var cleanup = _cleanup is null ? "not_started" : _cleanup.IsCompletedSuccessfully ? "complete" :
+                _cleanup.IsFaulted ? "incomplete" : "running";
+            var output = !_pump.IsCompleted ? "running" : _pump.IsCompletedSuccessfully && _pump.Result is null ? "complete" : "lost";
+            var result = new Dictionary<string, object?>
+            {
+                ["rootExited"] = _rootExited || _process.HasExited, ["exitCode"] = _exitCode,
+                ["ownedProcessCount"] = ownedProcesses, ["ownershipScope"] = "windows-job",
+                ["cleanup"] = cleanup, ["outputDrain"] = output,
+                ["settled"] = _rootExited && _exitCode is not null && ownedProcesses == 0 &&
+                    cleanup == "complete" && output == "complete"
+            };
+            if (observationIssue is not null) result["issue"] = observationIssue;
+            return result;
+        }
+    }
 
     private static async Task<string?> DrainAsync(FileStream output, Action<byte[], int> append)
     {
@@ -144,30 +175,34 @@ internal sealed class ConPtyTerminalProcess
     private async Task ObserveExitAsync()
     {
         await _process.WaitForExitAsync().ConfigureAwait(false);
-        _rootExited = true;
+        lock (_gate)
+        {
+            _exitCode = _process.ExitCode;
+            _rootExited = true;
+        }
         await CleanupAsync().ConfigureAwait(false);
     }
     internal async Task CloseAsync()
     {
         if (Lifetime.IsCompletedSuccessfully) return;
-        _job.RequestTermination();
-        if (!_rootExited) await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-        _rootExited = true;
-        await CleanupAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-        await Lifetime.ConfigureAwait(false);
+        lock (_gate) { if (!_jobReleased) _job.RequestTermination(); }
+        // Observe the same retained lifetime. A second root waiter can race
+        // disposal and lose the original exit code during simultaneous close.
+        await Lifetime.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
     }
     private Task CleanupAsync()
     {
         lock (_gate) return _cleanup ??= Task.Run(async () =>
         {
-            _job.RequestTermination();
+            lock (_gate) { _job.RequestTermination(); }
             var deadline = Stopwatch.StartNew();
-            while (_job.LiveProcessCount() != 0)
+            while (true)
             {
+                lock (_gate) { if (_job.LiveProcessCount() == 0) break; }
                 if (deadline.Elapsed > TimeSpan.FromSeconds(10)) throw new AgentOpsException("terminal_close_incomplete");
                 await Task.Delay(20).ConfigureAwait(false);
             }
-            _job.Dispose();
+            lock (_gate) { _job.Dispose(); _jobReleased = true; }
             nint console;
             lock (_gate) { console = _console; _console = 0; }
             if (console != 0) await Task.Run(() => ClosePseudoConsole(console)).ConfigureAwait(false);

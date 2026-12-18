@@ -47,6 +47,7 @@ public sealed partial class FileCortexV2Store
             var taskHead = state.Head(TaskRecordType, request.Namespace, request.TaskId) ??
                 throw new KeyNotFoundException("The Cortex finish task does not exist.");
             var currentTask = await LoadTaskAsync(taskHead, cancellationToken).ConfigureAwait(false);
+            RequireUnmanagedFileTask(currentTask);
             if (currentTask.Revision != request.ExpectedRevision)
                 throw new InvalidOperationException("The Cortex finish expected task revision is stale.");
             var now = UtcNow();
@@ -90,6 +91,7 @@ public sealed partial class FileCortexV2Store
                     if (head is null)
                         throw new KeyNotFoundException($"Finish knowledge '{write.RecordId}' does not exist.");
                     var current = await LoadKnowledgeAsync(head, cancellationToken).ConfigureAwait(false);
+                    RequireMutableFileKnowledge(current);
                     if (current.Revision != write.ExpectedRevision)
                         throw new InvalidOperationException($"Finish knowledge '{write.RecordId}' has a stale revision.");
                     if (current.State != CortexKnowledgeStateV2.Active)

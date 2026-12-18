@@ -8,11 +8,12 @@ driver operation or dependency cascade.
 Ordinary `list` and `read` use the existing signed-in owner Host. Exact `read`
 and the four controls can explicitly select one of two independent routes:
 
-- `root`: the existing authorized LocalSystem execution service.
+- `system: true`: the optional LocalSystem execution service, with this connection's
+  current Full control approval. No root code is supplied.
 - `elevate: "uac"`: one fixed same-owner Windows elevation helper, admitted and
   owned by the ordinary Host. It does not require the optional System service.
 
-Root and elevation cannot be combined. Neither route is an automatic fallback.
+System and elevation cannot be combined. Neither route is an automatic fallback.
 Elevated listing is unavailable. A different account supplied to a Windows UAC
 prompt is refused by the owner/session check. The helper does not establish a
 persistent administrator session.
@@ -34,8 +35,8 @@ stop the target. Native control timeouts are 1–120 seconds, default 30.
 
 `wait=false` is available only on the explicit UAC route. It returns the same
 admitted JID while the original helper continues. `job_stat` and `job_wait`
-without Root observe the owning user job; an observer cancellation does not
-abandon, cancel or replace that helper. The existing Root observation path
+without `system:true` observe the owning user job; an observer cancellation does not
+abandon, cancel or replace that helper. The existing System observation path
 remains System-store-only and never falls back to a User/UAC JID.
 
 An elevated read owns a durable helper/effect job even though its SCM operation
@@ -65,7 +66,9 @@ cooperative checks, not an atomic compare-and-swap or universal generation lease
 
 The Cortex execution service itself retains its dedicated maintenance/Exit
 controls; generic mutation is refused through both the provider and native open
-path. Its exact status can still be read.
+path. Its exact status can still be read. These are service-control operations,
+not a Cortex service installer; use the product's supported setup controls for
+installation instead of substituting the specialized Cerebral service route.
 
 The focused `--windows-service-elevation-only` selectors use synthetic child,
 identity, transport and SCM outcomes, plus captured frontends and an owned

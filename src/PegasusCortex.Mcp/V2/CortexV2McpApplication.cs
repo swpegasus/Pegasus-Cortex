@@ -16,6 +16,7 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
     private readonly CortexV2Application _application;
     private readonly CortexUsageRecorder? _usage;
     private readonly CortexInvocationSourceV2? _invocationSource;
+    private readonly ICortexJobEvidenceBoundary? _jobEvidenceBoundary;
 
     public CortexV2McpApplication(CortexV2Application application, CortexUsageRecorder? usage = null)
     {
@@ -23,12 +24,21 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
         _usage = usage;
     }
 
-    private CortexV2McpApplication(CortexV2Application application, CortexUsageRecorder? usage, CortexInvocationSourceV2 source)
-        : this(application, usage) => _invocationSource = source.Validate();
+    private CortexV2McpApplication(CortexV2Application application, CortexUsageRecorder? usage,
+        CortexInvocationSourceV2? source, ICortexJobEvidenceBoundary? jobEvidenceBoundary)
+        : this(application, usage)
+    {
+        _invocationSource = source?.Validate();
+        _jobEvidenceBoundary = jobEvidenceBoundary;
+    }
 
     /// <summary>Creates only an immutable invocation facade; the application, store and usage owner remain shared.</summary>
     public CortexV2McpApplication WithInvocationSource(CortexInvocationSourceV2 source) =>
-        new(_application, _usage, source ?? throw new ArgumentNullException(nameof(source)));
+        new(_application, _usage, source ?? throw new ArgumentNullException(nameof(source)), _jobEvidenceBoundary);
+
+    /// <summary>Binds one invocation to its admitted owner; never mutates the shared MCP facade.</summary>
+    public CortexV2McpApplication WithJobEvidenceBoundary(ICortexJobEvidenceBoundary boundary) =>
+        new(_application, _usage, _invocationSource, boundary ?? throw new ArgumentNullException(nameof(boundary)));
 
     public JsonArray ListTools() => CortexV2McpContract.ListTools();
 
@@ -77,6 +87,9 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
         if (arguments is null || arguments.Value.ValueKind != JsonValueKind.Object ||
             !ContainsUniqueProperties(arguments.Value))
             return Error("cortex_v2_arguments_invalid", "Arguments must be one object with unique properties.", name);
+        if (name == "cortex_task" && arguments.Value.EnumerateObject().Any(property =>
+            string.Equals(property.Name, nameof(CortexTaskCommandV2.EffectiveProvenance), StringComparison.OrdinalIgnoreCase)))
+            return Error("cortex_v2_arguments_invalid", "Task effective provenance is host-owned and is not an input.", name);
         if (name == "cortex_status" &&
             arguments.Value.EnumerateObject().Any())
         {
@@ -86,6 +99,11 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
         try
         {
             var values = arguments.Value;
+            // Retain the original duplicate-free object, including omitted defaults.
+            // It is echoed only after Core validates an explicit no-append result.
+            JsonElement? originalTaskArguments = name == "cortex_task" ? values.Clone() : null;
+            var taskCommand = originalTaskArguments is { } taskArguments
+                ? Deserialize<CortexTaskCommandV2>(taskArguments) : null;
             object value = name switch
             {
                 "cortex_status" => await _application.StatusAsync(cancellationToken).ConfigureAwait(false),
@@ -93,13 +111,20 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
                 "cortex_start" => await _application.StartAsync(Deserialize<CortexStartRequestV2>(values), cancellationToken).ConfigureAwait(false),
                 "cortex_search" => await _application.SearchAsync(Deserialize<CortexSearchRequestV2>(values), cancellationToken).ConfigureAwait(false),
                 "cortex_read" => values.TryGetProperty("records", out _)
-                    ? await _application.ReadBatchAsync(Deserialize<CortexReadBatchRequestV2>(values), cancellationToken).ConfigureAwait(false)
-                    : await _application.ReadAsync(Deserialize<CortexReadRequestV2>(values), cancellationToken).ConfigureAwait(false),
-                "cortex_task" => await _application.ExecuteTaskAsync(Deserialize<CortexTaskCommandV2>(values), _invocationSource, cancellationToken).ConfigureAwait(false),
-                "cortex_knowledge" => await _application.ExecuteKnowledgeAsync(Deserialize<CortexKnowledgeCommandV2>(values), _invocationSource, cancellationToken).ConfigureAwait(false),
+                    ? await _application.ReadBatchAsync(Deserialize<CortexReadBatchRequestV2>(values), _jobEvidenceBoundary, cancellationToken).ConfigureAwait(false)
+                    : await _application.ReadAsync(Deserialize<CortexReadRequestV2>(values), _jobEvidenceBoundary, cancellationToken).ConfigureAwait(false),
+                "cortex_task" => await _application.ExecuteTaskAsync(taskCommand!, _invocationSource, _jobEvidenceBoundary, cancellationToken).ConfigureAwait(false),
+                "cortex_knowledge" => await _application.ExecuteKnowledgeAsync(Deserialize<CortexKnowledgeCommandV2>(values), _invocationSource,
+                    _jobEvidenceBoundary, _jobEvidenceBoundary as ICortexLocalWriteAdmission, cancellationToken).ConfigureAwait(false),
                 "cortex_finish" => await _application.FinishAsync(Deserialize<CortexFinishRequestV2>(values), _invocationSource, cancellationToken).ConfigureAwait(false),
                 _ => throw new InvalidOperationException("The V2 tool dispatch table is incomplete.")
             };
+            if (value is CortexTaskResultV2 { Rejection: not null } taskResult)
+            {
+                if (taskCommand is null || originalTaskArguments is not { } original)
+                    throw new InvalidDataException("A task rejection lost its original validated request.");
+                return TaskNotApplied(taskResult, original, taskCommand.MaxUtf8Bytes);
+            }
             // Default only the MCP preview presentation. Exact reads and the
             // underlying Core/CLI contracts keep their full typed result bodies.
             var compact = values.TryGetProperty("format", out var format)
@@ -118,6 +143,7 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
                 CortexPayloadUnavailableException => CortexPayloadUnavailableException.Code,
                 CortexPersonalProfileException personal => personal.Code,
                 CortexV2ResponseBudgetExceededException => "cortex_v2_response_too_large",
+                CortexTaskWorkflowExceptionV2 workflow => workflow.Code,
                 _ => "cortex_v2_rejected"
             };
             return Error(code, exception.Message, name, (exception as CortexRetentionContentRejectedException)?.FindingCodes);
@@ -223,6 +249,20 @@ public sealed class CortexV2McpApplication : ICortexMcpProtocolApplication
             }
         }
         return true;
+    }
+
+    private static JsonObject TaskNotApplied(
+        CortexTaskResultV2 value, JsonElement originalArguments, int maximumBytes)
+    {
+        var result = Success(value, compact: false);
+        if (result["structuredContent"]?["rejection"] is not JsonObject rejection)
+            throw new InvalidDataException("A validated task rejection lost its typed marker.");
+        rejection["request"] = JsonSerializer.SerializeToNode(originalArguments, CortexV2Json.Options);
+        // Budget the entire MCP envelope after binding, never truncate the proof.
+        // If it cannot fit, generic failure deliberately leaves the caller uncertain.
+        return JsonSerializer.SerializeToUtf8Bytes(result, McpProtocol.JsonOptions).Length <= maximumBytes
+            ? result
+            : Error("cortex_v2_response_too_large", "The complete task rejection receipt exceeds the requested response budget.", "cortex_task");
     }
 
     private static JsonObject Success(object value, bool compact)

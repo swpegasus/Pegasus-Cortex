@@ -1,0 +1,411 @@
+{
+  "schema": "pegasus.cortex.bootstrap.source/1",
+  "profile": "setup-build-win-x64-framework-dependent",
+  "files": [
+    {
+      "path": "Directory.Build.props",
+      "bytes": 1257,
+      "sha256": "5ca4482a441b5df67c093cc28f7c1f1f1b2948f8eb6aad24ba413e287e6d7e10"
+    },
+    {
+      "path": "Directory.Build.targets",
+      "bytes": 5373,
+      "sha256": "cf88054c52997676ed511dd9a86a9c33cabc54e1aa4b320a038c606ea3173f58"
+    },
+    {
+      "path": "Directory.Version.props",
+      "bytes": 318,
+      "sha256": "45bd733e7d8b39df14d0c7f1eda8c2f9e1a06b4b217285bcf4a968c44f1f79da"
+    },
+    {
+      "path": "global.json",
+      "bytes": 109,
+      "sha256": "b54f95ccc7a0a2199f7f2ce71cef88c853e633b5f6d0c492095cd16bbf4d8506"
+    },
+    {
+      "path": "NuGet.Config",
+      "bytes": 607,
+      "sha256": "a0f89f3c52182813a4bab731a4fb93176fc72f94dd200a430e1d97b082a7f46d"
+    },
+    {
+      "path": "src/Pegasus.AgentOps.Tray/Assets/Cortex.Setup.ico",
+      "bytes": 161025,
+      "sha256": "20fb65a43166015c4982e763cdd44f90aa36a3b1f480a40e3e13d6518fe57d20"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexCerebralDataLocations.cs",
+      "bytes": 16116,
+      "sha256": "8de3012597e29db86ba0d63243ad47cafa1b4cb09d53e20ce33da5a6c3635d32"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexCerebralResidentEnrollment.cs",
+      "bytes": 12652,
+      "sha256": "0cd9aca55ce1d63ccff4a32deb695727d2fd599623dbc03024b53c67fbb0347d"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexDataLocation.cs",
+      "bytes": 7620,
+      "sha256": "f6aa6c0b5f3710fbb3e8d7b65a03d33ea4894827cedaa12ad5e196aa38600164"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexDesktopResidentLauncher.cs",
+      "bytes": 4530,
+      "sha256": "08e67e114f6d2112ede51a8627055e32aa9020791d2b2baac2292333307b1c61"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexLocationPathIdentity.cs",
+      "bytes": 7985,
+      "sha256": "d58000359d5585f786b861c7d0ef10614bbe9bafcd232a06e090d4b46c5b63e5"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexLogRotation.cs",
+      "bytes": 2026,
+      "sha256": "50df52da54b726b352de2c9cd76013ae37c53ec149e25a073ae536abc7fe88db"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexMachineSettings.cs",
+      "bytes": 5732,
+      "sha256": "fd676e0ddbb37bda8191784137fc54999fcc804c2a7b681a9c82373d37904189"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexMcpClientConfiguration.cs",
+      "bytes": 1635,
+      "sha256": "880007ef0c88bbc264ce761f5c9f05adc33ef3217e1cbb4cbd4eb8c883db66af"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexMcpClientCredentials.cs",
+      "bytes": 6018,
+      "sha256": "66b6ade22dbd34794b26606e3231f9cc26253968bddc8525dbcc953c64666d92"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexMcpConnections.cs",
+      "bytes": 14269,
+      "sha256": "73e028c89f745972f99b5293e241309c02fc333e85353e730e761142d4815272"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexPersonalProfileDiagnostics.cs",
+      "bytes": 2613,
+      "sha256": "3dceb38f6eb40562777f81d050c32e4f4546f49b336c68dce71a1ff733d60a1f"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexPersonalProfilePipe.cs",
+      "bytes": 7899,
+      "sha256": "d7f2a0cda946f1aa264d499634a56bdd36835b50d71f37a50ab5a83fa7c1dd83"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexPrivilegedCodePath.cs",
+      "bytes": 5665,
+      "sha256": "e5e81c6f0b10e3ae86d3977c1fbf8f948f1f14f938bf861b1e7c65f85c8b3b41"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexProcessorPolicy.cs",
+      "bytes": 10223,
+      "sha256": "ef105e3e19d838e7feaf4388ec497daca3f5579357fc249466ebdc8e90e14748"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexProductCatalog.cs",
+      "bytes": 11315,
+      "sha256": "466dbedc900cc7470b7575eca1352b4201d64f061b5ccff9a2a998e300f538ae"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexProductIdentity.cs",
+      "bytes": 3141,
+      "sha256": "d1ccc0d101ab9165fb940d9875ee4cdf6a61681ab158de44112aec58e0c3dcdf"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexProductLayout.cs",
+      "bytes": 24192,
+      "sha256": "f30cdfe04f357c2edef26f1d3ede291b9223dfd9a55994a10a3ff0b05166d2f1"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexProductModules.cs",
+      "bytes": 4972,
+      "sha256": "7f4cacfc88fc41137e655000ce39cb8742c33a8b002897a392f8513e108a2751"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexResidentApplications.cs",
+      "bytes": 19720,
+      "sha256": "b63455823cb86b1786272add9bc1977b295ca1a8cd25a54c314aace941268c39"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexStateMigrationPlan.cs",
+      "bytes": 5316,
+      "sha256": "dbfcf0584ae5ecf404651d56087b7ffd17dcf6f214adcb3b7757db0d0cf7fde2"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexUserSecretProtection.cs",
+      "bytes": 2508,
+      "sha256": "e62b9e6dd180e7891ec9cf760ae54aa0c733769769e676c8aacdc4722533c014"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexUserStateDirectories.cs",
+      "bytes": 6984,
+      "sha256": "5c626fb7b60848b793cbc5880f96ee1444dd44722694666ebcf88cff29468271"
+    },
+    {
+      "path": "src/PegasusCortex.Product/CortexUserStateSecurity.cs",
+      "bytes": 9842,
+      "sha256": "7aa77e853ab50820aeb76645c86762a47218c76f1495f4d16f4918c42095a7be"
+    },
+    {
+      "path": "src/PegasusCortex.Product/PegasusCortex.Product.csproj",
+      "bytes": 570,
+      "sha256": "688628ae8aff8ee1968ad0eaf64a86b701ea8acd95611d26940a1fd221a365dd"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexAdmittedProductLease.cs",
+      "bytes": 17166,
+      "sha256": "a27e7939f5127698301ae7c278ab80d18ee8ad571d7fac06ee99ce469d841cba"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexBuildHost.cs",
+      "bytes": 625,
+      "sha256": "2f4fef0f1ffa9437796b42c9b6f382b76b3b1ccb0bf6c302b96e0285655eec64"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexBuildSession.cs",
+      "bytes": 5329,
+      "sha256": "f5fddd7c4a0994d2718181f4ce38fa4b09e4126df30dc83857466c45617e8e10"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexCodexFeatureOperation.cs",
+      "bytes": 8188,
+      "sha256": "0b44ec114484a6f9632048b8a7b5a11201eff673ca41ae05be45f65df13da382"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexCodexFileUpdate.cs",
+      "bytes": 8876,
+      "sha256": "0cecc2809ba57ec0c48d6086ae816d8ad3c0cd4cbb05151f6765351692384533"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexCodexGuidanceInstaller.cs",
+      "bytes": 18803,
+      "sha256": "68f5a41b0bb2ed0849b67c7511f891e0b5af42ee3284b94a21c1ae95c04a61f7"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexCodexIntegration.cs",
+      "bytes": 14769,
+      "sha256": "21affd86f73b9dc9c3d5e90b1c45fcc680264c0c0f69de668e912c943cb1cf79"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexCodexMcpRegistration.cs",
+      "bytes": 20428,
+      "sha256": "c0e00d83352787fe9ec5576a5cf957f77a1346a72142a90d20c1ea3b39dc31f6"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexDataParentBoundary.cs",
+      "bytes": 3045,
+      "sha256": "f6c4d603e2a9c92a80fc01686ac9872aa3ded2a53b8d24499f018b3b644edd8b"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexDataRootRelocation.cs",
+      "bytes": 26149,
+      "sha256": "631d886448ee5462be709db0241934819ee98b62a16d3f45f75016a6e07a10cc"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexExecutionStatePreparation.cs",
+      "bytes": 12229,
+      "sha256": "70cbbe154492e56cb1265105639d6535b449d3f92531cf6a43df49fddefcdfdd"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexInstallerState.cs",
+      "bytes": 5053,
+      "sha256": "ff0a79d99a8da53b216d8090b52f7e4ddadc0f60fdd99b1865d6949677c1a4a7"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexInstallPlanning.cs",
+      "bytes": 9526,
+      "sha256": "5c7db3b49cb9c93da827079445f93ebb9cfb27b959cd03c4786349f24c6f3e0e"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexLegacyInstallIdentity.cs",
+      "bytes": 7218,
+      "sha256": "8bde27bb63a47e72261e9319175c36986b1b5218dae12dea38a214a8998e05b0"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexMachineTrustExecutor.cs",
+      "bytes": 8012,
+      "sha256": "f2484e399afa374a3fd064d92904a14fcfdcf862abbe76fd577dfc66e172f2df"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexMachineTrustTransition.cs",
+      "bytes": 6441,
+      "sha256": "e8cb000f46a221e0460f28176170a48768032daf7e0859194840b46117db667a"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexObsoleteProgramCleanup.cs",
+      "bytes": 25440,
+      "sha256": "d9a4996363cd510fce4298eba1e19d5639e8a598f84c7c40a181058638e2d220"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexOptionalMaintenanceDefaults.cs",
+      "bytes": 6515,
+      "sha256": "9766f38c0e8f6ee5ca9f8b92e1a7c0b054b77938622aebe9c2f917a3132ea34f"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexOptionalServiceOperation.cs",
+      "bytes": 5437,
+      "sha256": "f743da6e99f1b291c110be6b410bf4189b7f34e73972f8f2dc0163954e847a14"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexProductCatalogActivator.cs",
+      "bytes": 2601,
+      "sha256": "47a700bdfbedefc3deeff666942a2ed2a191f2ebed59bce798b5dac719ddb87f"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexProductInstaller.cs",
+      "bytes": 16651,
+      "sha256": "5c212644f5cc412e3aeda0be0557b5bc9bca83aa69832d7df8931ee39479c21f"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexProductInstallLifecycle.cs",
+      "bytes": 9752,
+      "sha256": "741fa387130f6ebe985bc150b44040af5535e56436515200b005d9258604a986"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexProductStateProvisioner.cs",
+      "bytes": 35332,
+      "sha256": "fdde17122dfd190a80db75bbb2ac110943df48b5b79804784b305f413c434746"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexProductStateRemoval.cs",
+      "bytes": 2200,
+      "sha256": "08aaa728d11a2b1114c1932e644216b45a335d5f2f81b2746752aca7f4103cc8"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexPublicationAccessPolicy.cs",
+      "bytes": 7132,
+      "sha256": "f74887795200bb78dd2110864c6afa22175caa67922081b6f625c5e5c69eb3f2"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexQuiescentDatabaseSnapshot.cs",
+      "bytes": 7462,
+      "sha256": "b0cccc6c7bfb4cd1441215c8f1a7077cd70707afa69e0bf7cb2fa891f6f7f2dc"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexRetainedInstallerImage.cs",
+      "bytes": 2444,
+      "sha256": "157dd29ed5a8d681fa3ff2673759c02d732c2b6aa6996f4c5dcf204cf38902d3"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexRobocopyTransfer.cs",
+      "bytes": 16751,
+      "sha256": "fe78fab4923cea6e81f72df4572b8b7bc5b7e435ec2d7b50bcbe7bd89468c589"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexSetupCommandLine.cs",
+      "bytes": 11614,
+      "sha256": "5e824ac7f1e6690764f16930b69b1f3fca74015bfd2b0789774f1df00b92f675"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexSetupReporter.cs",
+      "bytes": 14360,
+      "sha256": "8ca04cdda534cd91495e34b0c72364e842fa82b8bf52a94378ead105110a77cd"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexSignedInstallerPackageVerifier.cs",
+      "bytes": 8431,
+      "sha256": "d8b3bbc33d553abd711c9499cb6425f645c4de48f8f5c0b5844f7e911f00b022"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexSignedProductPackageVerifier.cs",
+      "bytes": 28776,
+      "sha256": "38453c60b2518cc964366ba49ee97f8996e3fb334c695137168f7a1837f8d841"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexStateMigrationExecutor.cs",
+      "bytes": 11669,
+      "sha256": "c99ed779eb4f9c68f3e45e46d7955d07cc970007f930ff4ef60e83e89cdc8923"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexUninstallInventory.cs",
+      "bytes": 10312,
+      "sha256": "959ec63c97bec7b310efc55c0416d66837b602ef93dd3188afc684e62e3d9256"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexUserSessionStartup.cs",
+      "bytes": 41906,
+      "sha256": "b580a1ca83150ab87738acd36ab622edd0865ab237af25fe9cc581eaae84aada"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/CortexWindowsProductRegistration.cs",
+      "bytes": 60573,
+      "sha256": "41bf40d447fd96c822ec36777937327d1c35055a9decd173103fd1d29264a83d"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/packages.lock.json",
+      "bytes": 2624,
+      "sha256": "45e3ba74ab4decefc8d984e78b31277682a6fd69f388c58563145da50605b822"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/PegasusCortex.Setup.csproj",
+      "bytes": 1921,
+      "sha256": "0eb17f406edc4aeec298a92db96051086ddb9eef4a039d0f8af6ee40335c652e"
+    },
+    {
+      "path": "src/PegasusCortex.Setup/Program.cs",
+      "bytes": 24287,
+      "sha256": "5fc8bc701578ece9f1a6da84bcc1dd1c92f47a88ea48004a5017ee39f72728cd"
+    },
+    {
+      "path": "third_party/SharedInstallerPublication/v1/LICENSE",
+      "bytes": 7617,
+      "sha256": "d898c7e77d3288b6e97c6a2f47d2107d20e96b45b41ba93c7d749d37846434df"
+    },
+    {
+      "path": "third_party/SharedInstallerPublication/v1/Pegasus.DirectoryIdentity.cs",
+      "bytes": 11123,
+      "sha256": "a7ef40af89cc3449636ec45011ca7a53be766471851016be9306f8ee04b7b50d"
+    },
+    {
+      "path": "third_party/SharedInstallerPublication/v1/PROVENANCE.md",
+      "bytes": 2083,
+      "sha256": "1c8285a56bd6040804edaae2af0742226d205889e5104dbf36632886aed1718f"
+    },
+    {
+      "path": "third_party/SharedInstallerPublication/v1/source-manifest.v1.json",
+      "bytes": 414,
+      "sha256": "4b858c01379b9ac18639f6d961225d864fc4a3fbf6b2e05e1b960b6b9a80b18e"
+    },
+    {
+      "path": "tools/windows-installer/shared/OwnedBuildJob.cs",
+      "bytes": 9898,
+      "sha256": "2d274fc1774477c6262a9bd7810dd84ef9d7e239a328187237b03f7902492df3"
+    },
+    {
+      "path": "tools/windows-installer/shared/OwnedBuildProcess.cs",
+      "bytes": 27282,
+      "sha256": "ea10d65499ca4b1bceea9803f6550de194bfe37e87611af4a7e1c0eb9c93af5b"
+    },
+    {
+      "path": "tools/windows-installer/shared/PrivateBuildContext.cs",
+      "bytes": 10032,
+      "sha256": "e2116b2f56f251ba03ed368058003e0e1bd31f8fe64ac447d9dddd9bb66a0055"
+    },
+    {
+      "path": "tools/windows-installer/shared/RetainedBuildInputs.cs",
+      "bytes": 7870,
+      "sha256": "0305db601d39dcb91d7abe9c873d52a187a6e043c8a0e0032ee73073cbc1527c"
+    },
+    {
+      "path": "tools/windows-installer/shared/RetainedWindowsPath.cs",
+      "bytes": 6383,
+      "sha256": "20b61d34dc895e87cec3b656f5ae34a3536045b97057debfd465a58c4d5478bd"
+    },
+    {
+      "path": "offline-nuget.config",
+      "bytes": 484,
+      "sha256": "f4e4a25fb881db261775cf20f05d16a39d782f95d67b0810390b6294c246473e"
+    },
+    {
+      "path": "tools/windows-installer/fixed-build-global.json",
+      "bytes": 79,
+      "sha256": "dda54844ea19b5ec594cb53f6095c76fd876de8386c69c4bd0859c435988d5a2"
+    },
+    {
+      "path": "tools/windows-installer/CortexBuildContextIdentity.cs",
+      "bytes": 6186,
+      "sha256": "223ba573363dada2a9d888c9f2f3cbc2fcf786ff179e64709c4d5f3db68dc7bc"
+    }
+  ]
+}

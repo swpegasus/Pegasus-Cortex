@@ -92,9 +92,14 @@ internal sealed partial class CortexClientRegistry
         return new(entry.ClientId, entry.KeyId, entry.Generation);
     }
 
-    internal CortexClientEntry RequireActive(CortexClientLease lease)
+    internal CortexClientEntry RequireActive(CortexClientLease lease) => RequireActive(lease, failFast: false);
+
+    // Commit callbacks do not wait for owner enrollment or create a missing lock.
+    internal CortexClientEntry RequireActiveForCommit(CortexClientLease lease) => RequireActive(lease, failFast: true);
+
+    private CortexClientEntry RequireActive(CortexClientLease lease, bool failFast)
     {
-        using var held = Lock();
+        using var held = Lock(failFast);
         var entry = Read().Clients.SingleOrDefault(value => value.ClientId == lease.ClientId);
         if (entry is null || !Active(entry) || entry.KeyId != lease.KeyId || entry.Generation != lease.Generation)
             throw new UnauthorizedAccessException("client_revoked_or_expired");
@@ -182,13 +187,21 @@ internal sealed partial class CortexClientRegistry
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    private IDisposable Lock()
+    private IDisposable Lock(bool failFast = false)
     {
         CortexProductLayout.RejectExistingReparseComponents(_directory);
         CortexProductLayout.RejectExistingReparseComponents(_lockPath);
-        if (!_gate.Wait(TimeSpan.FromSeconds(1))) throw new IOException("client_registry_busy");
+        if (!(failFast ? _gate.Wait(0) : _gate.Wait(TimeSpan.FromSeconds(1)))) throw new IOException("client_registry_busy");
         try
         {
+            if (failFast)
+            {
+                try { return new RegistryLock(new FileStream(_lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None), _gate); }
+                catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
+                { throw new IOException("client_registry_busy", error); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { throw new IOException("client_registry_unavailable", error); }
+            }
             var started = System.Diagnostics.Stopwatch.StartNew();
             while (true)
             {

@@ -33,22 +33,30 @@ public static class CortexResidentRuntime
     }
 
     public static Task RunCurrentAsync(CancellationToken cancellationToken) =>
-        RunCurrentCoreAsync(null, null, null, null, cancellationToken);
+        RunCurrentCoreAsync(null, null, null, null, null, cancellationToken);
 
     internal static Task RunCurrentAsync(UserHostAdmission admission, Action<string> reportState,
-        CancellationToken cancellationToken) => RunCurrentCoreAsync(admission, reportState, null, null, cancellationToken);
+        CancellationToken cancellationToken) => RunCurrentCoreAsync(admission, reportState, null, null, null, cancellationToken);
 
     internal static Task RunCurrentAsync(UserHostAdmission admission, Action<string> reportState,
         CortexOwnerMcpGateway serviceGateway, CancellationToken cancellationToken) =>
-        RunCurrentCoreAsync(admission, reportState, serviceGateway, null, cancellationToken);
+        RunCurrentCoreAsync(admission, reportState, serviceGateway, null, null, cancellationToken);
 
     internal static Task RunCurrentAsync(UserHostAdmission admission, Action<string> reportState,
         CortexOwnerMcpGateway serviceGateway, CortexPayloadTieringControl payloadTiering,
         CancellationToken cancellationToken) =>
-        RunCurrentCoreAsync(admission, reportState, serviceGateway, payloadTiering, cancellationToken);
+        RunCurrentCoreAsync(admission, reportState, serviceGateway, payloadTiering, null, cancellationToken);
+
+    internal static Task RunCurrentAsync(UserHostAdmission admission, Action<string> reportState,
+        CortexOwnerMcpGateway serviceGateway, CortexPayloadTieringControl payloadTiering,
+        Func<CortexMcpHostState,CancellationToken,Task> sharedStartupObserved,
+        CancellationToken cancellationToken) =>
+        RunCurrentCoreAsync(admission, reportState, serviceGateway, payloadTiering,
+            sharedStartupObserved, cancellationToken);
 
     private static async Task RunCurrentCoreAsync(UserHostAdmission? admission, Action<string>? reportState,
         CortexOwnerMcpGateway? serviceGateway, CortexPayloadTieringControl? payloadTiering,
+        Func<CortexMcpHostState,CancellationToken,Task>? sharedStartupObserved,
         CancellationToken cancellationToken)
     {
         var diagnostics = TextWriter.Synchronized(Console.Error);
@@ -140,6 +148,23 @@ public static class CortexResidentRuntime
                     await diagnostics.WriteLineAsync("component=shared-mcp state=" +
                         shared.State.Status.ToString().ToLowerInvariant() +
                         (shared.State.Issue is { } sharedIssue ? " issue=" + sharedIssue : string.Empty));
+                    // Native-pipe readiness above is independent from HTTPS startup.
+                    // Only the explicitly selected first-run observer verifies its own
+                    // approved connection after this actual listener result exists.
+                    if (sharedStartupObserved is not null)
+                    {
+                        try { await sharedStartupObserved(shared.State,semanticLifetime.Token).ConfigureAwait(false); }
+                        catch(Exception error) when(error is not OutOfMemoryException and not AccessViolationException &&
+                            !(error is OperationCanceledException && semanticLifetime.IsCancellationRequested))
+                        {
+                            // Optional client qualification cannot take down an
+                            // otherwise admitted native/HTTPS owner. Do not emit
+                            // exception messages, which may include client data.
+                            try { await diagnostics.WriteLineAsync("component=first-run state=needs_review cause=" + error.GetType().Name); }
+                            catch(Exception reporting) when(reporting is not OutOfMemoryException and not AccessViolationException)
+                            { /* Progress reporting cannot close ingress. */ }
+                        }
+                    }
                 }
                 if (payloadTiering is not null && admission is not null)
                     payloadTiering.BindCurrent(composition.V2Store,

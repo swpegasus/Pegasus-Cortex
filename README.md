@@ -90,6 +90,11 @@ the coordinator executable alone is not the installation. Run
 prompts. The installer preserves an existing selected data location and its
 records. No developer SDK or Cerebral checkout is required on the target computer.
 
+For the opt-in native completion flow and service-install diagnostics in the
+signed `2.2026.11.28.22.54.A` distribution, see
+[fresh-machine setup](docs/FRESH_MACHINE_SETUP.md). The earlier 03.54
+executables retain the manual setup steps below.
+
 Open Cortex. For MCP clients, use **Settings & support → MCP → Set up and save MCP**
 to provision the selected local endpoint through the product's certificate
 controls. The shared endpoint is disabled until deliberately configured. Select

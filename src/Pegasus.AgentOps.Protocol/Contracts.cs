@@ -38,7 +38,8 @@ public sealed record OperationRequest(
     IReadOnlyDictionary<string, string>? PathRoots = null,
     [property: JsonIgnore] string? Body = null,
     bool System = false,
-    CortexMcpConnectionAuthority? ConnectionAuthority = null)
+    CortexMcpConnectionAuthority? ConnectionAuthority = null,
+    CortexResidentApplicationAuthority? ApplicationAuthority = null)
 {
     public const int MaxBodyBytes = 1024 * 1024;
     public const string BodyOmittedKey = "__body_omitted";
@@ -329,23 +330,30 @@ internal sealed class WireOperationRequestConverter:JsonConverter<OperationReque
     public override OperationRequest Read(ref Utf8JsonReader reader,Type typeToConvert,JsonSerializerOptions options)
     {
         using var document=JsonDocument.ParseValue(ref reader);var root=document.RootElement;
+        if(root.ValueKind!=JsonValueKind.Object||root.EnumerateObject().GroupBy(p=>p.Name,StringComparer.Ordinal).Any(g=>g.Count()!=1))
+            throw new JsonException("duplicate_request_field");
         var op=root.GetProperty("op").GetString()??throw new JsonException();
         var arg=root.TryGetProperty("arg",out var argElement)?JsonSerializer.Deserialize<Dictionary<string,string>>(argElement.GetRawText(),options)??new():new();arg.Remove(OperationRequest.BodyOmittedKey);
         // The live wire body is not omitted. Durable admission adds its own
         // marker after validating public arguments; never inject it here.
         var body=String(root,"body");ValidateBody(body);
+        var connectionAuthority=ReadConnectionAuthority(root,options);
+        var applicationAuthority=ReadApplicationAuthority(root,options);
+        if(connectionAuthority is not null&&applicationAuthority is not null)throw new JsonException("mixed_authority");
         return new OperationRequest(op,arg,String(root,"rid"),String(root,"ws"),String(root,"cwd"),String(root,"root"),Bool(root,"quiet"),Bool(root,"detail"),
             root.TryGetProperty("pathRoots",out var roots)&&roots.ValueKind!=JsonValueKind.Null?JsonSerializer.Deserialize<Dictionary<string,string>>(roots.GetRawText(),options):null,body,
-            StrictBoolean(root,"system"),ReadConnectionAuthority(root,options));
+            StrictBoolean(root,"system"),connectionAuthority,applicationAuthority);
     }
 
     public override void Write(Utf8JsonWriter writer,OperationRequest value,JsonSerializerOptions options)
     {
+        if(value.ConnectionAuthority is not null&&value.ApplicationAuthority is not null)throw new JsonException("mixed_authority");
         ValidateBody(value.Body);writer.WriteStartObject();writer.WriteString("op",value.Op);writer.WritePropertyName("arg");JsonSerializer.Serialize(writer,value.Arg,options);
         Write(writer,"rid",value.Rid);Write(writer,"ws",value.Ws);Write(writer,"cwd",value.Cwd);Write(writer,"root",value.Root);writer.WriteBoolean("quiet",value.Quiet);writer.WriteBoolean("detail",value.Detail);
         writer.WritePropertyName("pathRoots");JsonSerializer.Serialize(writer,value.PathRoots,options);Write(writer,"body",value.Body);
         writer.WriteBoolean("system",value.System);writer.WritePropertyName("connectionAuthority");
-        JsonSerializer.Serialize(writer,value.ConnectionAuthority,options);writer.WriteEndObject();
+        JsonSerializer.Serialize(writer,value.ConnectionAuthority,options);
+        writer.WritePropertyName("applicationAuthority");JsonSerializer.Serialize(writer,value.ApplicationAuthority,options);writer.WriteEndObject();
     }
 
     private static string? String(JsonElement root,string name)=>root.TryGetProperty(name,out var value)&&value.ValueKind!=JsonValueKind.Null?value.GetString():null;
@@ -365,6 +373,17 @@ internal sealed class WireOperationRequestConverter:JsonConverter<OperationReque
             throw new JsonException("invalid_connection_authority");
         var authority=JsonSerializer.Deserialize<CortexMcpConnectionAuthority>(value.GetRawText(),options);
         if(!CortexMcpConnections.IsAuthority(authority))throw new JsonException("invalid_connection_authority");
+        return authority;
+    }
+    private static CortexResidentApplicationAuthority? ReadApplicationAuthority(JsonElement root,JsonSerializerOptions options)
+    {
+        if(!root.TryGetProperty("applicationAuthority",out var value)||value.ValueKind==JsonValueKind.Null)return null;
+        if(value.ValueKind!=JsonValueKind.Object||value.EnumerateObject().Count()!=6||
+            value.EnumerateObject().Select(p=>p.Name).Distinct(StringComparer.Ordinal).Count()!=6||
+            value.EnumerateObject().Any(p=>p.Name is not("authority" or "scopeId" or "credentialGeneration" or "grantRevision" or "ownerSid" or "bindingId")))
+            throw new JsonException("invalid_application_authority");
+        var authority=JsonSerializer.Deserialize<CortexResidentApplicationAuthority>(value.GetRawText(),options);
+        if(!CortexResidentApplications.IsAuthority(authority))throw new JsonException("invalid_application_authority");
         return authority;
     }
     private static void Write(Utf8JsonWriter writer,string name,string? value){if(value is null)writer.WriteNull(name);else writer.WriteString(name,value);}

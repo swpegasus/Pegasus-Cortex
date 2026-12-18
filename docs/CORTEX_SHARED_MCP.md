@@ -216,10 +216,12 @@ the original failure was not replayed or relabeled.
 
 ## First-time setup
 
-After configuration, the listener follows the selected existing owner's normal
-startup and shutdown. Installed 14.26 has the settings-only page; later development
-source adds **Set up and save MCP** inside the ordinary running Host. This does
-not establish that a later package or installed GUI contains the new workflow.
+For the prepared 03.54 release's user steps, follow [connection setup](MCP_CONNECTION_SETUP.md).
+The source workflow described below runs **Set up and save MCP** inside the
+ordinary Host. After configuration, the listener follows the selected existing
+owner's normal startup and shutdown. Verify the actual installed role/version and
+available action; the older 14.26 settings-only page and the earlier development
+qualification are historical, not a fresh-machine setup result.
 
 The deliberate setup action explains system-wide CA trust before continuing.
 It composes the existing owner certificate operations, same-owner UAC helpers and

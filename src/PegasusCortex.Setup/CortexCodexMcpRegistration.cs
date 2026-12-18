@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Pegasus.Cortex.Product;
 
 namespace Pegasus.Cortex.Setup;
 
@@ -41,18 +42,20 @@ internal static class CortexCodexMcpRegistration
     }
 
     internal static CortexCodexMcpRegistrationPlan Prepare(string configPath, string installRoot,
-        string sharedEndpoint = DefaultSharedEndpoint) => PrepareFile(configPath, installRoot, sharedEndpoint, install: true);
+        string sharedEndpoint = DefaultSharedEndpoint, string? connectionId = null, bool requireEnabled = false) =>
+        PrepareFile(configPath, installRoot, sharedEndpoint, install: true, connectionId: connectionId, requireEnabled: requireEnabled);
     internal static CortexCodexMcpRegistrationPlan PrepareRemove(string configPath, string installRoot,
         string sharedEndpoint = DefaultSharedEndpoint) => PrepareFile(configPath, installRoot, sharedEndpoint, install: false);
 
-    private static CortexCodexMcpRegistrationPlan PrepareFile(string configPath, string installRoot, string endpoint, bool install)
+    private static CortexCodexMcpRegistrationPlan PrepareFile(string configPath, string installRoot, string endpoint, bool install,
+        string? connectionId = null, bool requireEnabled = false)
     {
         var target = CortexCodexFileUpdate.RequireTarget(configPath, "config.toml");
         var existed = File.Exists(target);
         var bytes = CortexCodexFileUpdate.ReadBounded(target, MaximumConfigBytes);
         var hasBom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
         var input = Utf8.GetString(bytes.AsSpan(hasBom ? Encoding.UTF8.Preamble.Length : 0));
-        var composed = Build(input, installRoot, endpoint, install);
+        var composed = Build(input, installRoot, endpoint, install, connectionId, requireEnabled);
         var payload = Utf8.GetBytes(composed.Text);
         byte[] result = hasBom ? [.. Encoding.UTF8.Preamble, .. payload] : payload;
         if (result.Length > MaximumConfigBytes) throw InvalidConfig();
@@ -61,19 +64,28 @@ internal static class CortexCodexMcpRegistration
     }
 
     internal static (string Text, bool LegacyAliasRemoved, bool LegacyPluginDisabled, bool LegacyPluginChanged) Compose(
-        string input, string installRoot, string sharedEndpoint = DefaultSharedEndpoint)
+        string input, string installRoot, string sharedEndpoint = DefaultSharedEndpoint, string? connectionId = null)
     {
-        var result = Build(input, installRoot, sharedEndpoint, install: true);
+        var result = Build(input, installRoot, sharedEndpoint, install: true, connectionId: connectionId);
         return (result.Text, result.LegacyAliasRemoved, result.LegacyPluginDisabled, result.LegacyPluginChanged);
     }
     internal static string Remove(string input, string installRoot, string sharedEndpoint = DefaultSharedEndpoint) =>
         Build(input, installRoot, sharedEndpoint, install: false).Text;
 
-    private static Composition Build(string input, string installRoot, string endpoint, bool install)
+    private static Composition Build(string input, string installRoot, string endpoint, bool install, string? connectionId = null,
+        bool requireEnabled = false)
     {
         if (Utf8.GetByteCount(input) > MaximumConfigBytes) throw new InvalidDataException("The Codex config is oversized.");
         var expected = RequireEndpoint(endpoint);
         var root = CortexCodexFileUpdate.RequireCanonical(installRoot);
+        string? helperLine = null;
+        if (connectionId is not null)
+        {
+            if (!install) throw new ArgumentException("A connection ID requires registration install.");
+            _ = CortexSetupCommandLine.RequireConnectionId(connectionId);
+            helperLine = CortexMcpClientConfiguration.Codex(Path.Combine(root, "PegasusCortex.exe"), connectionId, expected.AbsoluteUri)
+                .Split('\n').Single(line => line.StartsWith("http_headers_helper = ", StringComparison.Ordinal));
+        }
         var legacyCommands = new[] { Path.Combine(root, "PegasusCortex.exe"), Path.Combine(root, "bin", "semantics", "PegasusCortex.exe") };
         var newline = input.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var shared = new Route(RegistrationName); var legacy = new Route(LegacyRegistrationName);
@@ -134,6 +146,30 @@ internal static class CortexCodexMcpRegistration
         }
         if (shared.Present && (!shared.Fields.TryGetValue("url", out var url) || !EndpointMatches(StringValue(url.Value), expected)))
             throw new InvalidDataException("The existing Cortex alias is not the selected shared HTTPS endpoint.");
+        if ((helperLine is not null || requireEnabled) && shared.Present &&
+            shared.Fields.TryGetValue("enabled", out var enabled) && enabled.Value == "false")
+            throw new InvalidDataException("The Cortex MCP registration is explicitly disabled. Enable it deliberately before completing connection setup.");
+        if (helperLine is not null && shared.Present)
+        {
+            if (shared.Fields.TryGetValue("http_headers_helper", out var helper))
+            {
+                if (StringValue(helper.Value) != StringValue(helperLine[(helperLine.IndexOf('=') + 1)..].Trim()))
+                    throw new InvalidDataException("The existing Cortex credential helper conflicts with the selected public connection ID.");
+            }
+            else
+            {
+                // Insert only the generated public-ID helper. Never accept or
+                // emit a bearer token, execute the helper, or rewrite user TOML.
+                var insertion = shared.Start >= 0 ? shared.End : shared.Fields["url"].Statement.End;
+                // Statement.End precedes its original line terminator. Keep
+                // that terminator exactly once before adding the new field.
+                if (insertion < input.Length && input[insertion] == '\r') insertion++;
+                if (insertion < input.Length && input[insertion] == '\n') insertion++;
+                var separator = insertion > 0 && input[insertion - 1] is not ('\r' or '\n') ? newline : "";
+                var prefix = shared.Start >= 0 ? "" : "mcp_servers." + RegistrationName + ".";
+                edits.Add(new(insertion, 0, separator + prefix + helperLine + newline));
+            }
+        }
         if (legacy.Present && (!legacy.Fields.TryGetValue("command", out var command) ||
             !legacy.Fields.TryGetValue("args", out var arguments) || SingleArgument(arguments.Value) != "stdio" ||
             !legacyCommands.Contains(StringValue(command.Value), StringComparer.OrdinalIgnoreCase)))
@@ -156,7 +192,8 @@ internal static class CortexCodexMcpRegistration
             if (result.Length > 0 && !result.EndsWith(newline, StringComparison.Ordinal)) result += newline;
             if (result.Length > 0 && !result.EndsWith(newline + newline, StringComparison.Ordinal)) result += newline;
             result += "[mcp_servers." + RegistrationName + "]" + newline +
-                "url = " + JsonSerializer.Serialize(expected.AbsoluteUri) + newline + "enabled = true" + newline;
+                "url = " + JsonSerializer.Serialize(expected.AbsoluteUri) + newline + "enabled = true" + newline +
+                (helperLine is null ? "" : helperLine + newline);
         }
         if (Utf8.GetByteCount(result) > MaximumConfigBytes) throw InvalidConfig();
         return new(result, legacy.Present, pluginPresent && (install || pluginDisabled), pluginChanged);

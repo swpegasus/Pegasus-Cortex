@@ -120,7 +120,7 @@ function Reset-CortexBuildDirectory {
 }
 
 function Enter-CortexBuildWorkspace {
-    param([Parameter(Mandatory)][string]$ProjectRoot,[string]$CreateOnlyName="")
+    param([Parameter(Mandatory)][string]$ProjectRoot,[string]$CreateOnlyName="",[switch]$PreserveExisting)
     $build = Join-Path $ProjectRoot 'artifacts\build'
     # Retained diagnostic/download fixtures elsewhere in current are not release
     # scratch and may have cleanup restrictions. Reset only this owned build lane.
@@ -143,8 +143,11 @@ function Enter-CortexBuildWorkspace {
             if(Test-Path -LiteralPath $work){throw "Create-only build workspace already exists: '$work'. Retain it for review."}
             New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
         }
+        elseif($PreserveExisting) {
+            if(-not (Test-Path -LiteralPath $work)){New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null}
+        }
         else{Reset-CortexBuildDirectory -Path $work -Boundary $build}
-        return [pscustomobject]@{ Path = $work; Boundary = $build; Lock = $buildLock; Preserve=$([bool]$CreateOnlyName) }
+        return [pscustomobject]@{ Path = $work; Boundary = $build; Lock = $buildLock; Preserve=([bool]$CreateOnlyName -or [bool]$PreserveExisting) }
     } catch { $buildLock.Dispose(); throw }
 }
 

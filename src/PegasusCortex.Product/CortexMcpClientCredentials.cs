@@ -54,7 +54,11 @@ public static class CortexMcpClientCredentials
         stream.Flush(true);
     }
 
-    /// <summary>Called only by the explicit local client header-helper command.</summary>
+    /// <summary>
+    /// Used by the explicit local client header-helper command and the native
+    /// first-run client's in-memory HTTPS status check. Never log or persist the
+    /// returned header; captured execution remains refused for both callers.
+    /// </summary>
     public static string ReadHeaderJson(string connectionId)
     {
         if(Environment.GetEnvironmentVariable("PEGASUS_AGENTOPS_CAPTURED")=="1")

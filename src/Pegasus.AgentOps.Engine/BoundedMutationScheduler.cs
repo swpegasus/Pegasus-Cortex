@@ -244,6 +244,8 @@ internal sealed class BoundedMutationScheduler
         Add(request.Op); Add(request.Rid); Add(request.Ws); Add(request.Cwd); Add(request.Root); Add(request.Body);
         if(request.ConnectionAuthority is { } authority)
         { Add(authority.Authority);Add(authority.ConnectionId);Add(authority.CredentialGeneration);bytes+=16; }
+        if(request.ApplicationAuthority is { } application)
+        { Add(application.Authority);Add(application.ScopeId);Add(application.CredentialGeneration);Add(application.OwnerSid);Add(application.BindingId);bytes+=16; }
         foreach (var pair in request.Arg) { Add(pair.Key); Add(pair.Value); }
         if (request.PathRoots is not null)
             foreach (var pair in request.PathRoots) { Add(pair.Key); Add(pair.Value); }

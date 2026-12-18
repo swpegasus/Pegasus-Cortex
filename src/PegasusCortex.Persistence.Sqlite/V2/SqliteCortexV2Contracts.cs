@@ -1,4 +1,11 @@
+using Pegasus.Cortex.Contracts.V2;
+
 namespace Pegasus.Cortex.Persistence.Sqlite.V2;
+
+internal enum SqliteCortexRetainedEvidenceMutation { None, Create, Release }
+
+internal sealed record SqliteCortexRetainedCopyPayloadWitness(
+    CortexRecordCoordinateV2 Record, string RevisionHash, string ContentHash);
 
 /// <summary>
 /// One immutable operational revision append. Revision zero means that the
@@ -25,6 +32,19 @@ public sealed record SqliteCortexV2AppendRequest(
     // the stable caller payload when evaluating a retry. Public low-level
     // callers cannot assert an arbitrary equivalence fingerprint.
     internal string? IdempotencyFingerprint { get; init; }
+
+    // Per-invocation, synchronous final admission check. It is neither stored nor
+    // hashed, and runs only for a newly staged append immediately before commit.
+    // The callback must not call PAO, await, or re-enter this writer.
+    internal Action? RequireCurrentBeforeCommit { get; init; }
+
+    // Only the typed evidence adapter may create the immutable evidence role.
+    // Public raw append/import callers cannot promote arbitrary JSON into it.
+    internal SqliteCortexRetainedEvidenceMutation RetainedEvidenceMutation { get; init; }
+
+    // Body availability can change during trusted maintenance without a namespace
+    // append. New payload edges therefore need a witness under the same writer.
+    internal IReadOnlyList<SqliteCortexRetainedCopyPayloadWitness>? RequiredRetainedCopyPayloads { get; init; }
 }
 
 public static class SqliteCortexV2WriteDispositions
@@ -54,6 +74,15 @@ public sealed record SqliteCortexV2BatchWriteResult(
     bool Committed,
     string Disposition,
     IReadOnlyList<SqliteCortexV2WriteResult> Items);
+
+/// <summary>
+/// A read-only optimistic guard for every append in one namespace. This catches
+/// changed heads and newly created records omitted from an earlier bounded scan.
+/// Zero means that the namespace has no retained revisions.
+/// </summary>
+public sealed record SqliteCortexV2NamespaceRevisionGuard(
+    string Namespace,
+    long ExpectedRevisionCount);
 
 public sealed record SqliteCortexV2Record(
     string Namespace,
@@ -116,6 +145,19 @@ public sealed record SqliteCortexV2HeadProjection(
     string Summary,
     string AttributesJson,
     bool Searchable);
+
+/// <summary>
+/// One project workflow snapshot of task head metadata only. The namespace
+/// counter and all heads are read in one snapshot transaction. Complete=false
+/// means the bounded result cannot establish absence of other matching tasks.
+/// Archived and non-searchable heads remain included.
+/// </summary>
+public sealed record SqliteCortexV2TaskWorkflowSnapshot(
+    string Namespace,
+    string ProjectId,
+    long NamespaceRevisionCount,
+    IReadOnlyList<SqliteCortexV2HeadProjection> Items,
+    bool Complete);
 
 public sealed record SqliteCortexV2SearchRequest(
     string Namespace,

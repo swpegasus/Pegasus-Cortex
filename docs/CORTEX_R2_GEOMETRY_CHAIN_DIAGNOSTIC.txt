@@ -1,6 +1,6 @@
 Pegasus Cortex optional knowledge traversal - source and runtime checkpoint
 =========================================================================
-Task:01a12d3b-79fa-7582-aa10-461ab3506979. Phase:r2-geometry-chain.
+Phase: r2-geometry-chain.
 Local date:2026-11-19. Completed isolated SQLite verification:2026-11-20 UTC.
 Status:implemented;97/97 fixed query units passed engineering. Production adoption,
 model-answer evaluation, installation and transport exposure are not part of this work.

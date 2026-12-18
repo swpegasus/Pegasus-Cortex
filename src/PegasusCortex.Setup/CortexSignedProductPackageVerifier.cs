@@ -78,7 +78,7 @@ public static class CortexSignedProductPackageVerifier
         RequireString(trust, "channel", CortexProductIdentity.Channel);
         RequireString(trust, "rootThumbprint", CortexProductIdentity.ProdAlphaRootThumbprint);
         RequireString(trust, "publisherThumbprint", CortexProductIdentity.ProdAlphaPublisherThumbprint);
-        var certificates = trust.GetProperty("certificates");
+        var certificates = RequiredProperty(trust, "certificates", JsonValueKind.Array);
         if (certificates.ValueKind != JsonValueKind.Array || certificates.GetArrayLength() != 2)
             throw new InvalidDataException("The public trust bundle must contain exactly root and publisher certificates.");
 
@@ -98,7 +98,7 @@ public static class CortexSignedProductPackageVerifier
             var manifestBytes = ReadMetadataBytes(manifestPath, 4 * 1024 * 1024, "package manifest");
             VerifyDetachedCms(manifestBytes,
                 ReadMetadataBytes(signaturePath, 4 * 1024 * 1024, "manifest signature"), publisherCertificate);
-            using var manifestDocument = JsonDocument.Parse(manifestBytes, JsonOptions());
+            using var manifestDocument = ParseMetadataJson(manifestBytes, "package manifest");
             var manifest = manifestDocument.RootElement;
             RequireString(manifest, "schema", PackageSchema);
             RequireString(manifest, "role", "product");
@@ -106,7 +106,7 @@ public static class CortexSignedProductPackageVerifier
             var releaseVersion = RequiredString(manifest, "releaseVersion");
             if (!CortexProductIdentity.IsReleaseVersion(releaseVersion))
                 throw new InvalidDataException("The signed product release version is invalid.");
-            var signing = manifest.GetProperty("signing");
+            var signing = RequiredProperty(manifest, "signing", JsonValueKind.Object);
             RequireString(signing, "schema", SignatureSchema);
             RequireString(signing, "channel", CortexProductIdentity.Channel);
             RequireString(signing, "algorithm", "CMS-SHA256-RSA");
@@ -117,13 +117,15 @@ public static class CortexSignedProductPackageVerifier
             RequireString(signing, "detachedSignature", "package-manifest.p7s");
 
             var files = installedServiceOnly
-                ? VerifyServiceInventory(root, manifest.GetProperty("files"), publisherCertificate, releaseVersion)
-                : VerifyInventory(root, manifest.GetProperty("files"), publisherCertificate);
+                ? VerifyServiceInventory(root, RequiredProperty(manifest, "files", JsonValueKind.Array), publisherCertificate, releaseVersion)
+                : VerifyInventory(root, RequiredProperty(manifest, "files", JsonValueKind.Array), publisherCertificate);
             var catalogRelative = $"manifests/releases/{releaseVersion}/product-catalog.v1.json";
             if (!files.Any(file => file.RelativePath == catalogRelative))
                 throw new InvalidDataException("The signed package inventory omits the product catalog.");
             var catalogPath = RequireOrdinaryFile(root, catalogRelative);
-            var catalog = CortexProductCatalogV1.ReadExact(catalogPath);
+            CortexProductCatalogV1 catalog;
+            try { catalog = CortexProductCatalogV1.ReadExact(catalogPath); }
+            catch (JsonException exception) { throw new InvalidDataException("The signed product catalog is malformed.", exception); }
             if (catalog.ReleaseVersion != releaseVersion)
                 throw new InvalidDataException("The signed manifest and product catalog identify different releases.");
             return new CortexVerifiedProductPackageV1(
@@ -145,7 +147,7 @@ public static class CortexSignedProductPackageVerifier
             RequireImmutableInstallPath(relative);
             if (!IsSafeRelativePath(relative) || !expected.TryAdd(relative, new CortexVerifiedPackageFileV1(
                     relative,
-                    entry.GetProperty("bytes").GetInt64(),
+                    RequiredLength(entry, "bytes"),
                     RequiredSha256(entry, "sha256"))))
                 throw new InvalidDataException("The signed package inventory contains an unsafe or duplicate path.");
         }
@@ -153,7 +155,7 @@ public static class CortexSignedProductPackageVerifier
         return expected;
     }
 
-    private static IReadOnlyList<CortexVerifiedPackageFileV1> VerifyInventory(
+    internal static IReadOnlyList<CortexVerifiedPackageFileV1> VerifyInventory(
         string root,
         JsonElement entries,
         X509Certificate2 publisher)
@@ -247,7 +249,7 @@ public static class CortexSignedProductPackageVerifier
             throw new InvalidDataException("Database files are application-owned and cannot be installer payload.");
     }
 
-    private static void VerifyDetachedCms(byte[] content, byte[] signature, X509Certificate2 publisher)
+    internal static void VerifyDetachedCms(byte[] content, byte[] signature, X509Certificate2 publisher)
     {
         var cms = new SignedCms(new ContentInfo(content), detached: true);
         try
@@ -265,7 +267,7 @@ public static class CortexSignedProductPackageVerifier
             throw new InvalidDataException("The detached product-manifest signer is invalid.");
     }
 
-    private static void ValidateCertificateIdentities(X509Certificate2 root, X509Certificate2 publisher)
+    internal static void ValidateCertificateIdentities(X509Certificate2 root, X509Certificate2 publisher)
     {
         if (root.Subject != "CN=Pegasus Local Development Root CA" || root.Issuer != root.Subject ||
             NormalizeThumbprint(root.Thumbprint) != CortexProductIdentity.ProdAlphaRootThumbprint)
@@ -277,8 +279,8 @@ public static class CortexSignedProductPackageVerifier
         if (now < root.NotBefore.ToUniversalTime() || now > root.NotAfter.ToUniversalTime() ||
             now < publisher.NotBefore.ToUniversalTime() || now > publisher.NotAfter.ToUniversalTime())
             throw new InvalidDataException("The package signing certificate is outside its validity window.");
-        var eku = publisher.Extensions.OfType<X509EnhancedKeyUsageExtension>().SingleOrDefault();
-        if (eku is null || eku.EnhancedKeyUsages.Count != 1 || eku.EnhancedKeyUsages[0].Value != CodeSigningOid)
+        var ekuExtensions = publisher.Extensions.OfType<X509EnhancedKeyUsageExtension>().ToArray();
+        if (ekuExtensions.Length != 1 || ekuExtensions[0].EnhancedKeyUsages.Count != 1 || ekuExtensions[0].EnhancedKeyUsages[0].Value != CodeSigningOid)
             throw new InvalidDataException("The package publisher does not have the exact Code Signing EKU.");
         using var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
@@ -290,7 +292,7 @@ public static class CortexSignedProductPackageVerifier
             throw new InvalidDataException("The package publisher does not chain to the pinned root.");
     }
 
-    private static X509Certificate2 LoadCertificate(
+    internal static X509Certificate2 LoadCertificate(
         string root,
         JsonElement entries,
         string role,
@@ -307,16 +309,28 @@ public static class CortexSignedProductPackageVerifier
         var bytes = ReadMetadataBytes(path, 16 * 1024, "public trust certificate");
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != RequiredSha256(entry, "sha256"))
             throw new InvalidDataException("A public trust certificate digest is invalid.");
-        return X509CertificateLoader.LoadCertificate(bytes);
+        return DecodePublicCertificate(bytes);
     }
 
-    private static JsonDocument ReadJson(string path, string description)
+    internal static X509Certificate2 DecodePublicCertificate(byte[] bytes)
+    {
+        try { return X509CertificateLoader.LoadCertificate(bytes); }
+        catch (CryptographicException exception) { throw new InvalidDataException("A public trust certificate is malformed.", exception); }
+    }
+
+    internal static JsonDocument ParseMetadataJson(byte[] bytes, string description)
+    {
+        try { return JsonDocument.Parse(bytes, JsonOptions()); }
+        catch (JsonException exception) { throw new InvalidDataException($"The {description} is malformed.", exception); }
+    }
+
+    internal static JsonDocument ReadJson(string path, string description)
     {
         try { return JsonDocument.Parse(ReadMetadataBytes(path, 4 * 1024 * 1024, description), JsonOptions()); }
         catch (JsonException exception) { throw new InvalidDataException($"The {description} is malformed.", exception); }
     }
 
-    private static byte[] ReadMetadataBytes(string path, int maximumBytes, string description)
+    internal static byte[] ReadMetadataBytes(string path, int maximumBytes, string description)
     {
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return ReadBoundedMetadata(input, maximumBytes, description);
@@ -336,14 +350,14 @@ public static class CortexSignedProductPackageVerifier
         return bytes;
     }
 
-    private static JsonDocumentOptions JsonOptions() => new()
+    internal static JsonDocumentOptions JsonOptions() => new()
     {
         AllowTrailingCommas = false,
         CommentHandling = JsonCommentHandling.Disallow,
         MaxDepth = 32
     };
 
-    private static string RequireOrdinaryRoot(string path)
+    internal static string RequireOrdinaryRoot(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) ||
             path.StartsWith("\\\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
@@ -357,7 +371,7 @@ public static class CortexSignedProductPackageVerifier
         return canonical;
     }
 
-    private static string RequireOrdinaryFile(string root, string relative)
+    internal static string RequireOrdinaryFile(string root, string relative)
     {
         if (!IsSafeRelativePath(relative))
             throw new InvalidDataException("A package-relative path is unsafe.");
@@ -374,14 +388,14 @@ public static class CortexSignedProductPackageVerifier
         !string.IsNullOrWhiteSpace(value) && !Path.IsPathRooted(value) && !value.Contains(':') &&
         !value.Contains('\\') && value.Split('/').All(segment => segment is not ("" or "." or ".."));
 
-    private static void RejectReparseTree(string root)
+    internal static void RejectReparseTree(string root)
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories))
             if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("The product package contains a reparse point.");
     }
 
-    private static void RejectPrivateKeyShapedContent(string root)
+    internal static void RejectPrivateKeyShapedContent(string root)
     {
         var extensions = new HashSet<string>([".pfx", ".p12", ".p8", ".key", ".pem", ".pvk", ".jks", ".keystore"], StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
@@ -389,15 +403,29 @@ public static class CortexSignedProductPackageVerifier
                 throw new InvalidDataException("Private-key-shaped content is prohibited in a Cortex package.");
     }
 
-    private static string RequiredString(JsonElement value, string name)
+    internal static string RequiredString(JsonElement value, string name)
     {
-        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String ||
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(property.GetString()))
             throw new InvalidDataException($"Required string '{name}' is absent.");
         return property.GetString()!;
     }
 
-    private static string RequiredSha256(JsonElement value, string name)
+    internal static JsonElement RequiredProperty(JsonElement value, string name, JsonValueKind kind)
+    {
+        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out var property) || property.ValueKind != kind)
+            throw new InvalidDataException($"Required package field '{name}' is absent or has the wrong type.");
+        return property;
+    }
+
+    private static long RequiredLength(JsonElement value, string name)
+    {
+        var property = RequiredProperty(value, name, JsonValueKind.Number);
+        if (!property.TryGetInt64(out var length) || length < 0) throw new InvalidDataException("Package file length is invalid.");
+        return length;
+    }
+
+    internal static string RequiredSha256(JsonElement value, string name)
     {
         var result = RequiredString(value, name);
         if (result.Length != 64 || result.Any(character => character is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')))
@@ -405,13 +433,13 @@ public static class CortexSignedProductPackageVerifier
         return result;
     }
 
-    private static void RequireString(JsonElement value, string name, string expected)
+    internal static void RequireString(JsonElement value, string name, string expected)
     {
         if (RequiredString(value, name) != expected)
             throw new InvalidDataException($"Package field '{name}' has an unexpected value.");
     }
 
-    private static string ComputeSha256(string path)
+    internal static string ComputeSha256(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         return Convert.ToHexStringLower(SHA256.HashData(stream));

@@ -8,7 +8,7 @@ namespace Pegasus.AgentOps.Engine;
 
 internal sealed record DurableJob(OperationReceipt Receipt, bool Mutation, long Sequence, OperationRequest? Request);
 
-internal sealed class SqliteJobStore : IDisposable
+internal sealed partial class SqliteJobStore : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly object _gate = new();

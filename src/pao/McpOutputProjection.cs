@@ -28,6 +28,13 @@ internal static class McpOutputProjection
     };
     public static JsonObject FromReceipt(OperationReceipt receipt, bool agentOutput, OperationRequest? request = null)
     {
+        if (IsEvidenceExport(receipt, request))
+        {
+            var evidence = EvidencePayload(receipt);
+            var evidenceText = JobEvidenceExportContract.Serialize(evidence);
+            return Result(evidenceText, evidence.Status is not ("available" or "missing"),
+                agentOutput ? null : JsonNode.Parse(evidenceText)!.AsObject());
+        }
         if(receipt.Op=="terminal"||receipt.Op.StartsWith("terminal_",StringComparison.Ordinal)) return Result(TerminalResultProjection.Serialize(receipt),!receipt.Ok,null);
         if (!agentOutput)
         {
@@ -72,6 +79,39 @@ internal static class McpOutputProjection
         // A successful job observation may describe a failed original operation.
         // Preserve that distinction and its failure/reconciliation evidence.
         return Result(text, !receipt.Ok, null);
+    }
+
+    internal static bool IsEvidenceExport(OperationReceipt receipt, OperationRequest? request) =>
+        receipt.Op == JobEvidenceExportContract.PublicOperation ||
+        request is { Op: "job" } && request.Arg.GetValueOrDefault("op") == "evidence_export";
+
+    // Never fall back to a receipt, Failure, arbitrary Data or detail output,
+    // even when admission failed before the owner produced an export DTO.
+    internal static JobEvidenceExportV1 EvidencePayload(OperationReceipt receipt)
+    {
+        try
+        {
+            var value = receipt.Data?.GetValueOrDefault("evidence");
+            JobEvidenceExportV1? evidence = value as JobEvidenceExportV1;
+            if (value is JsonElement { ValueKind: JsonValueKind.Object } element &&
+                element.GetRawText().Length <= JobEvidenceExportContract.MaximumUtf8Bytes)
+                evidence = element.Deserialize<JobEvidenceExportV1>(new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                {
+                    PropertyNameCaseInsensitive = false,
+                    UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+                    MaxDepth = 8
+                });
+            if (evidence is not null && JobEvidenceExportContract.Validate(evidence)) return evidence;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or NotSupportedException or ArgumentException) { }
+        return JobEvidenceExportContract.Unavailable(receipt.Err switch
+        {
+            "host_stopping" => "host_stopping",
+            "invalid" => "invalid_request",
+            "auth" or "access" or "connection_revoked" or "resident_application_revoked" or "mixed_authority" or
+                "root_codes_removed" or "user_dispatch_required" or "full_control_required" => "auth",
+            _ => "source_unavailable"
+        });
     }
 
     private static JsonObject SerializeReceipt(OperationReceipt receipt) =>

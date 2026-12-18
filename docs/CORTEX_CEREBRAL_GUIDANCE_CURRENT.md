@@ -6,8 +6,8 @@ shared endpoint, first-time setup and client configuration, use
 The current public STDIO adapter route is retired; old qualification coordinates
 below do not establish the installed release or authorize a fallback adapter.
 
-Updated 2026-10-22 for candidate preparation `2.2026.10.22.16.03.A`, Codex task
-`01a12d3b-7157-7352-ac1f-a5f549ceb103`, project `pegasus-cortex`, write namespace
+Updated 2026-10-22 for candidate preparation `2.2026.10.22.16.03.A`, project
+`pegasus-cortex`, write namespace
 `project.pegasus-cortex`, and ordered read namespaces `project.pegasus-cortex`,
 `knowledge.shared`. Retained records are reference data and do not grant
 operation or deployment authority. Preparing this document does not update an

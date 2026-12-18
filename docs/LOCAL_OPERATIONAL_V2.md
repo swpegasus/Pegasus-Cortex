@@ -95,10 +95,278 @@ sticky across calls. List/search results are paginated and byte-bounded.
 never resolved nondeterministically. It accepts either one typed coordinate or
 an ordered batch of one through eight unique typed coordinates.
 
+The serialized definitions for these eight semantic tools have a 16 KiB
+catalog regression budget. The phase-one task-workflow check measured 14,291
+UTF-8 bytes with the explicit workflow, submission, exact-task evidence and
+review schemas; the qualified atomic-selection catalog measured 15,083 bytes.
+The progress additions must pass this same budget in their affected verification. The former 10 KiB ceiling was revised to retain those requested
+typed fields and all advertised constraints; this is a measurement against the
+old ceiling, not a claimed before/after catalog baseline. The budget covers only
+the eight semantic schemas, excluding PAO, composed-server additions and the
+JSON-RPC wrapper. It guards context cost and changes no runtime request/response
+limit, field bound, default, namespace requirement or validation rule.
+
 ## Operational records
 
 Tasks support create, list, get, assign, claim, update, block, complete, reopen,
 archive, dependencies, compact history, phase identity, and checkpoint subject.
+
+Managed tasks opt into typed workflow metadata without replacing existing task
+IDs or revisions. The `claimNext` task action is a mutation: provide an explicit
+namespace, `selection.projectId`, an exact typed `selection.plan` task coordinate,
+and an optional same-plan `selection.parentTaskId` subtree. Reuse the declared
+participant/claimant, a fresh attempt ID and an idempotency key. Omit `taskId` and
+`expectedRevision`: the server selects an eligible executable task over the
+complete bounded project snapshot and appends its claim under the same namespace
+revision guard. Sibling order remains separate from dependencies. Selection does
+not stop at an ineligible first page. Read the returned exact claimed task revision
+before using its full brief; the compact receipt is not full-content proof.
+
+A committed `claimNext` returns `appended`; an identical retry returns
+`idempotent` with the original selected task and claim revision, even after that
+attempt advances. It never selects a second task for an existing request.
+`no-eligible-work` means no eligible task existed in the complete selected scope
+at the observed snapshot. `stale-revision` and `conflict` likewise commit no new
+claim; these three outcomes carry no task receipt and reserve no new key. The
+server performs no hidden reselection or mutation retry. Resolve an unknown reply
+with the identical request; after a known-not-applied outcome, a deliberate new
+selection uses a fresh key and attempt. A declaration, receipt or test assembly
+pin grants no live-agent access or dispatch authority.
+
+An explicit managed `claim` may return `disposition: "rejected"` with an
+output-only `rejection` receipt for exactly `workflow_dependency_unaccepted` or
+`workflow_participant_unsettled`. Its schema is `cortex.task-not-applied/1`,
+outcome `notAppliedByThisCall`, phase `managedClaimEligibility`, and
+`keyReservedByThisCall: false`. This is a typed result with MCP `isError: false`,
+not a successful claim; it has no task receipt. Only the eligibility call is
+inside this two-code branch. Initial and second read-only exact replay probes
+give an already committed original result or key conflict precedence. Append,
+readback, cancellation, infrastructure and all other error paths cannot mint it.
+
+Core validates the marker against the current explicit claim and empty result
+shape. MCP then binds the complete original, validated, recursively
+duplicate-free argument object in `rejection.request`, retaining omissions and
+values. Host-only `effectiveProvenance` input is rejected in every casing before
+task dispatch, rather than silently ignored and echoed. Direct typed Core/CLI
+results have no raw request binding; that property belongs to MCP projection.
+The entire bound MCP envelope must fit the validated `maxUtf8Bytes`. If it does
+not fit, an ordinary response-budget error is returned with no receipt or
+request echo. Nothing is truncated or replaced with a hash.
+
+The receipt proves that this processing call never attempted an append and did
+not reserve a key. It is not a durable negative key reservation or proof that a
+concurrent or later call did not commit. Consumers must verify the exact full
+request and approved source on the direct return of a fresh call they serialize.
+It cannot clear a preexisting unknown operation, establish an older missing
+acknowledgment, or authorize retry, dispatch or replay. Generic errors and
+unavailable receipts remain unknown. Recovery/reopening are separate deliberate
+reconciliation operations, not substitutes for this acknowledgment.
+
+The `captureCheckpoint` task action records a durable progress boundary without
+advancing any plan or worker task revision. Supply the exact current plan and
+project in `selection`, its declared Coordinator in `participantTaskId`,
+`checkpoint: { kind: "checkpoint" | "publication", label, note? }`, and a stable
+idempotency key. Omit task ID, expected task revision and subtree. A publication
+label records an observed boundary; creating it neither publishes nor verifies
+an external release. The server captures all managed project heads, including
+archived heads, to preserve cross-plan prerequisite closure. Legacy flat tasks
+remain unclassified. Capture resolves original-key replay before current plan
+checks, and commits only a new immutable knowledge marker under the namespace
+guard. A stale snapshot commits nothing; the server does not refresh and retry.
+
+The compact `progressBaseline` receipt names the exact knowledge revision,
+capture UTC, observed sequence, manifest digest and count. Read that exact
+knowledge coordinate for the typed `progressBaseline.tasks` manifest. The marker
+is host-created, remains revision 1, and is excluded from ordinary startup,
+search and consolidation. Generic knowledge mutation, finish/import replacement,
+and the low-level append transaction cannot revise it. A correction captures a
+new marker. This slice has no marker retirement, automatic expiry or deletion.
+The entire serialized attributes object must remain below 65,536 UTF-8 bytes,
+with at most 512 managed records and existing content/reply limits. Oversized
+complete baselines are refused before writing; no truncated manifest is stored.
+
+The `progressSince` read takes an exact `baseline` knowledge coordinate and an
+exact current `selection` plan/project. Its `progress` report compares historical
+metadata with one complete current snapshot, filtering display by plan while
+evaluating prerequisite acceptance across the whole project. It reports grouped
+recorded states, effective acceptance, new tasks, changed revisions and current
+accepted submission changes. Reordering an accepted task does not create a new
+completion. Effective acceptance can change when a prerequisite advances without
+changing this task's revision; restoring validity of the same accepted review is
+also not a new completion. This is a snapshot delta, not a count of every intermediate
+accept/reopen cycle. No Git state or inferred last release supplies a baseline.
+
+When supported, the summary also carries nullable `beforeRequired` and
+`currentRequired` counts: `workTasks`, `acceptedWorkTasks`, `sections`,
+`acceptedSections`, and `planAccepted`. Both fields absent/null means an older
+provider lacks this projection. They require complete historical/current
+metadata and use the same memoized effective acceptance as the grouped states.
+For a descendant to count, its own and each intervening ancestor's `Required`
+flag must be true; the selected plan's own flag is excluded because it describes
+that plan's relationship outside the selection. An optional ancestor excludes
+its subtree. Task execution work, sections and the plan's own review acceptance
+remain separate. Zero work tasks provide no completion percentage. Missing or
+ambiguous hierarchy never produces an invented denominator.
+
+For continuation, send both the returned `nextCursor` as `afterTaskId` and the
+report's `snapshotCursor`; any changed current snapshot produces explicit stale
+state. A missing historical row or required exact metadata reference produces
+`progress-unavailable`, no summary and a bounded diagnostic subset of missing
+coordinates. No current-head substitution or zero-progress fallback is allowed.
+Historical metadata projections retain the existing 65,536-byte attributes
+read bound. A task can satisfy individual workflow field limits yet exceed that
+combined size; capture/comparison then refuses the metadata as unavailable.
+Ordinary exact reads and existing producer field limits are unchanged. This is
+an explicit bounded-reader limitation, not evidence that the task is absent.
+Task metadata availability does not establish readable payloads or external
+evidence. Baseline task references are explicitly metadata-only: they do not pin
+full task bodies, evidence bodies or PAO job history. Existing payload-required
+task/knowledge references remain typed by namespace, kind, ID and exact revision
+where applicable; rotation and direct offload enforce those references.
+
+Progress source changes require their focused affected build and actual typed
+interface checks before they can be reported as qualified. Existing atomic
+selection qualification does not qualify progress, an installed server or a
+native execution identity.
+
+### Retained safe PAO evidence
+
+`cortex_task` action `retainJobEvidence` captures one ordinary-owner safe PAO
+observation into a prospective `evidenceId` knowledge target. Supply an exact
+current managed `taskId`/`expectedRevision`, its stored `attemptId`, the declared
+worker or Coordinator `participantTaskId`, a stable `idempotencyKey`, and
+`jobEvidenceSelector` containing `jid` plus optional `expectedRid`, canonical
+positive Int64 decimal-text `expectedSequence`, and `expectedSourceIncarnation`.
+No caller projection, receipt body, hash verdict or acquisition-success flag is
+accepted. These task/participant labels declare relevance; they do not prove
+that PAO executed for that task or confer execution authority.
+
+The initial capture permits active, pending-review, changes-requested, recovery
+and accepted attempts with stored worker identity. An archived task must be
+accepted. Pending/legacy tasks, old head revisions, mismatched attempts and
+unrelated declared participants are refused. Capture never changes the task's
+body, revision, acceptance or dependencies. Existing ordinary knowledge targets
+conflict; they are never promoted into evidence roles.
+
+The Local adapter calls `pao` through the same admitted client and scoped
+connection, rechecking its current PAO policy and ordinary-owner authority.
+Core receives a nonserialized per-invocation neutral boundary, not a global
+dispatcher or caller identity. The adapter uses the existing PAO Protocol
+validator and domain digest over the exact canonical safe projection. There is
+no second canonicalizer or Core dependency on PAO. The existing runtime is not
+started, repaired, initialized or replaced when the producer is unavailable.
+
+Original global namespace/actor/key replay resolves before a new owner export.
+No Cortex writer lock or writer transaction spans the awaited source read. A
+complete bounded project snapshot and namespace counter guard protect the
+current task linkage when the immutable copy commits. A final synchronous,
+same-client/connection admission check runs immediately before new
+commit; this is a point-in-time check, not a cross-store permission transaction
+or an unrevocable authority lease. Registered-client commit admission fails
+promptly on lock contention or a missing existing lock; it performs a bounded
+synchronous local registry read (at most 128 KiB), with no creation, repair,
+retry, owner RPC or store reentry. Normal admission behavior is unchanged.
+Uncertain transport/commit results never
+authorize a new export, blind mutation replay or external-effect inference.
+
+The `retainedJobEvidence` knowledge capture is immutable active revision one.
+Its small body is the verbatim bounded SAFE canonical projection, with separate
+projection, current receipt and retained pre-prune original digests. The role
+records exact task/attempt metadata-only linkage, declared requester, source
+incarnation/provenance and Core-stamped acquisition provenance. It uses ordinary
+Explicit/Observation knowledge classification, is non-searchable and excluded
+from startup/consolidation. Generic mutation, import, Finish and raw append
+cannot create or strip this special role. Its own safe body remains relevant
+until the explicit one-way release below. Task links do not pin task bodies,
+source rows or raw receipt details. There is no automatic expiry or deletion.
+
+The output `retainedEvidence` acknowledgement distinguishes `copy_verified`
+from `copy_unverified`. Verification requires a committed exact knowledge
+revision read with both metadata revision-hash and body content-hash checks,
+then pure owner-format/digest/facts/link equality validation. An explicit exact
+`cortex_read` of that knowledge revision can provide the same acknowledgement
+without calling PAO. Latest reads alone do not issue verification. Lost or
+unavailable readback remains unverified/uncertain; resolved same-key retries
+reuse the original immutable copy and do not re-export a later observation.
+
+A valid `missing` export is a verified copy of a negative observation, with null
+actual receipt RID/sequence. It cannot distinguish expiry, never-existed or
+other historical causes and proves no effect absence. Unavailable, denied,
+invalid, identity-mismatched or oversized source results create no copy.
+Pruned, partial and uncertain original outcomes remain explicit after copying.
+Source retention is always `none`; copy relevance and `Evidence.Pinned` do not
+protect PAO history, attest external effects or accept a task. There is no source
+ACK, lease, cleanup control, raw receipt import or installed activation.
+
+Typed submission evidence can add a separate item with
+`source="cortex.retained-job-evidence"`, a full `retainedCopy` same-namespace
+Knowledge coordinate at revision 1, and that item's existing `sha256` as the
+expected projection digest. Its `task` and `attemptId` must equal the submission's
+exact `fullTask` and attempt. The retained role must also match the stored
+project, worker and Coordinator. Capture does not revise the task, so capture
+followed by submission can satisfy this exact equality. Older task revisions
+are refused even when attempt labels match: reopen can permit label reuse.
+Copies acquired after submission remain audit/recovery data and cannot be
+retagged onto an immutable older submission.
+
+The original runtime or Programming proof remains a separate item, with its
+own original hash domain. A copy item's digest never substitutes for that proof.
+Copy fidelity supplies no operation-success or external-effect attestation;
+missing, pruned, partial and Unknown outcomes retain their captured meaning.
+Explicit Coordinator verification, dependencies and required-child gates remain
+in force. Fresh submit and acceptance review verify the exact stored copy's
+metadata hash, body hash, pure owner-format validation and expected link/digest.
+No PAO call is made. Missing, corrupt or unverifiable copies fail explicitly;
+neither an older Core overload nor a direct operational-store call may silently
+skip this validation. Original-key replay resolves before fresh copy validation.
+Because trusted payload maintenance can change availability without appending a
+namespace revision, a fresh task write also carries at most 16 internal exact
+copy witnesses. Under the same writer and immediate transaction, after replay
+and revision guards but before task writes, the store checks their expected
+metadata revision hashes, body content hashes and availability. This closes the
+proof-to-reference window for already released copies. No owner call or codec
+RPC runs under the writer; normal incoming protection applies after commit.
+
+`cortex_knowledge` action `releaseJobEvidence` is the explicit capability for
+retiring only a copy's own relevance. It uses ordinary authenticated knowledge
+write admission and the existing `recordId`, `expectedRevision:1`, stable
+`idempotencyKey`, provenance and reply budget. Content, title, tags, kind, tier,
+replacement and paging changes are refused. It needs no PAO permission or source
+availability. Generic archive, revise, supersede, import, Finish and raw append
+remain unable to change the role.
+
+Release appends exactly one archived revision 2: the original canonical body,
+projection digest, selector, source facts, task link, capture note/time and
+acquisition are unchanged; `relevant=false` and host-stamped `release` provenance
+record the lifecycle change. The storage transaction admits only that closed
+transition, with the inherited content hash and all immutable fields checked.
+There is no revision 3, relevance toggle or resurrection. Same-key replay first
+returns the original release; a divergent request conflicts, and a fresh request
+expecting revision 1 after release is stale. No task or PAO source is changed.
+
+`retainedEvidenceRelease` is a lifecycle receipt naming capture@1, released@2,
+false relevance and release provenance. It is not a PAO ACK or copy/effect proof.
+Pure exact reads may verify bytes at either revision. ACK `relevanceScope` is
+`exactRevision`: `relevant` describes only its exact `record`, so a revision-1
+read never proves current relevance. The terminal release is witnessed at exact
+revision 2. A lost reply or absent/unverified witness preserves uncertainty and
+does not authorize a fresh export, new key, or assertion that the original call
+was acknowledged.
+
+Submission-to-copy references are payload-required Knowledge references; the
+reverse copy-to-task reference remains metadata-only. Releasing the copy's own
+hold neither clears another task's reference nor promises immediate offload.
+The existing bounded incoming-reference and eligible co-selection guards remain
+responsible for those holds. Progress reconstructs only exact copy metadata and
+its link, never copy bodies or PAO state. Missing capture metadata is reported
+as an exact Knowledge@1 coordinate with an unavailable summary, preserving the
+kind distinction from Task references. This cross-kind closure remains bounded
+by 51,200 verified coordinates and 8,192 distinct copy bindings.
+
+These submission/release source changes require their affected build and focused
+actual-interface qualification. Earlier copy-capture qualification does not by
+itself qualify the new consumer, release action, test bridge or installed runtime.
+
 Knowledge supports create, search, read, revise, supersede, and archive for
 corrections, preferences, workarounds, failures, regressions, decisions, tenets,
 and observations. Its `analyze` action produces bounded deterministic
@@ -106,7 +374,8 @@ consolidation suggestions without changing any record.
 
 Writes use idempotency keys and expected-revision optimistic concurrency.
 `cortex_finish` commits its task transition and knowledge writes atomically.
-Local records are immediately searchable. Publication outside a local
+Ordinary local records are immediately searchable; immutable progress markers
+are exact-read records. Publication outside a local
 namespace is a separate future review workflow and cannot hide or quarantine
 the local original.
 

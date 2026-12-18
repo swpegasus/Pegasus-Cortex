@@ -59,14 +59,20 @@ an ordinary terminal result.
 | --- | --- | --- |
 | terminal_list | none; optional detail | List the current owner's at most 32 retained generations as sid/name/state. Detail adds cached PID/start only. Includes closed generations until release, even after a name is reused. Never reads output/history or attaches/starts a shell. |
 | terminal_connect | name; optional cwd, ws, width, height | Open the fixed PowerShell provider or reattach to the same live named identity. A conflicting live name fails. |
-| terminal_status | sid; optional detail | Read actual connection/lifetime state. Requested detail includes cached PID/start, provider and supported lifetime/screen facts. |
+| terminal_status | sid; optional detail, cursor | Read connection/lifetime state. Detail includes exact host epoch/generation, cached PID/start, launch directory, pending input, process cleanup and output metadata. A supplied cursor reports this caller's unread retained bytes without retrieving output. |
+| terminal_configure | sid, text | Apply version 1 JSON labels (taskId, purpose, phase, approvalRef) and optional retainReceipts. No environment or command body is accepted in this configuration. |
+| terminal_handoff | sid, text; optional cursor | Version 1 JSON toTaskId and optional nonsecret summary. Hold the same generation and return current process/output/input metadata without transcripts. Clear the old approval-reference label. |
+| terminal_receipt | sid; exactly one iid or original_rid | Read an opt-in retained metadata receipt, including after Host loss. Never reconstruct or reopen a terminal. Missing/expired means unverified, not unexecuted. |
 | terminal_disconnect | sid | Detach the logical local attachment and refuse new input; keep the original shell and buffer. |
 | terminal_reconnect | sid | Reattach to that same generation; never submit input or create a shell. |
+| terminal_hold | sid | Block new input/control on this exact terminal; returns holdId. Observation, old-RID reconciliation and explicit close remain available. |
+| terminal_resume | sid, iid | Release only the hold identified by iid=holdId. A stale resume cannot release a later hold. Never submits or repeats input. |
 | terminal_read | sid; optional cursor, max, fmt | Retrieve an absolute byte range from retained RAM without consuming or executing anything. |
 | terminal_send | sid, text; optional rid | Remember and submit a NONSECRET single-line command as a new input attempt. |
+| terminal_execute | sid, text; optional rid | Track NONSECRET PowerShell code in the existing shell. Query input_status for the explicit completion/exit/output boundary. Multiline code is accepted within the same 4096-byte input bound. |
 | terminal_input | sid, text; optional rid | Forward interactive input without retaining its text as a saved command. This is not a protected credential-entry API. |
 | terminal_recall | sid | Retrieve the last saved command, including its current attempt metadata. Unremembered input and interrupts do not replace the saved-command pointer. |
-| terminal_input_status | sid; optional iid or original_rid | Read the last input's metadata or one exact original attempt. Explicit missing targets return missing; no history returns empty. The two target selectors are mutually exclusive. |
+| terminal_input_status | sid; optional iid or original_rid | Read the last input's metadata or one exact original attempt. Tracked execute attempts include command outcome and captured-output cursor; free-form attempts remain completion unknown. Explicit missing targets return missing; no history returns empty. The two target selectors are mutually exclusive. |
 | terminal_repeat | sid, cid; optional rid | Submit the exact retained command as a NEW intentional attempt in the current prepared session. |
 | terminal_resize | sid, width, height | Resize the owned ConPTY. |
 | terminal_interrupt | sid; optional rid | Send Ctrl+C to this terminal's input channel. This is a delivery acknowledgement, not command-completion proof. |
@@ -84,6 +90,9 @@ must not silently inherit local work-survival guarantees.
 Terminal CLI (including --json) and MCP return the same requested JSON payload,
 apart from MCP's required content wrapper. Terminal output does not add a
 routine receipt, input echo, schema/version, hash, catalog or diagnostics.
+Explicit read detail adds the original byte-range start/end, byte count and
+SHA-256. Its hash covers original output bytes, not JSON or normalized text;
+base64 remains the exact-byte representation. Normal reads omit this evidence.
 Existing nonterminal formatting is unchanged.
 
 Examples of payload shapes, not actual execution results:
@@ -97,7 +106,100 @@ The example sid/IDs above are placeholders; real handles are opaque exact
 values. Use returned cursor values directly. Input delivered means the pipe
 write completed; it does not mean the shell ran or completed a command.
 Generic ConPTY output or a prompt does not prove a per-command exit code.
-Requested recall/input status therefore reports completion unknown.
+For free-form send/input, requested recall/input status therefore reports
+completion unknown. Use execute when a command-level outcome is required.
+
+## Tracked commands
+
+Execute uses the same original PowerShell process and working context. Its
+fixed helper communicates through an owner-local CurrentUserOnly pipe; the
+Host checks the connecting process against the original shell PID. Code is
+sent over that channel, not echoed as a large terminal wrapper. The reserved
+helper names and variables use Invoke-CortexTrackedCommand and __pao_; do not
+overwrite them. Execute is for the original PowerShell command line, not an
+interactive nested application or SSH prompt.
+
+Completion requires both an explicit shell control result and the command's
+captured output boundary. Pending input becomes submitted, running, draining,
+completed or unknown. The completion includes the observed shell result,
+exitCode and outputThroughCursor; directoryAtCompletion is an observation at
+that boundary, not a claim about the directory after later input. The shell
+result uses the last native exit code (reset before each tracked command), or
+the final PowerShell success/terminating-error result. It does not validate the
+command's intended effects. Background descendants and external effects remain
+unverified. Output after that boundary can still come from background work.
+
+An unresolved tracked command blocks new command/input submissions; reads,
+status, intentional interrupt and exact close remain available. No prompt text
+is used as a completion signal. If the shell exits or the control channel is
+lost before the result/boundary is reconciled, completion remains unknown and
+no command is replayed. Inspect that original attempt; closing/replacing a lost
+generation does not recreate or re-execute it. Repeat of a tracked command is
+a new intentional tracked attempt with the existing reRunOf linkage.
+
+Detailed status distinguishes the root shell's observed exit code, owned
+Windows-job process count, cleanup progress, output draining and session
+settlement. Session settled means that shell exited with a known code, its job
+is empty, cleanup completed and draining reported no loss. It is not the
+completion state of an arbitrary command inside a still-running shell. A
+retention gap is reported separately: successful draining does not mean every
+old byte remains in the bounded buffer. Status does not send hidden commands to
+discover cwd, environment, foreground work or a remote SSH identity; the launch
+directory is labelled separately and current directory remains unverified.
+
+A submission hold survives disconnect/reconnect and repeated connect to the
+same generation. It neither cancels pending delivery nor kills work. Resume is
+explicit and bound to the current holdId; the hold ID is a coordination token,
+not a new authorization grant. These controls retain the same authenticated
+ordinary-owner boundary as the terminal itself.
+
+## Labels, held handoff and optional receipts
+
+Configure once per session using a bounded JSON body, for example:
+
+    {"version":1,"taskId":"project-task","purpose":"local build","phase":"review","approvalRef":"review-reference","retainReceipts":true}
+
+Labels are caller-declared coordination metadata, not authenticated task
+identity or authorization. Changing an established task label requires an
+explicit handoff. Detailed list/status can show labels without command history.
+Handoff accepts {"version":1,"toTaskId":"next-task","summary":"Observe before resuming"}.
+It sends no chat messages and accesses no external agent thread. The recipient
+uses the returned SID and current holdId for observation and deliberate resume.
+It stays within the existing authenticated Windows-owner boundary; it creates
+no per-agent, cross-user or remote grant. The previous approvalRef is cleared;
+existing receipts preserve the labels associated with their original attempts.
+
+Receipt retention is disabled by default. Enabling it creates a private
+terminal-receipts directory under the existing ordinary execution state.
+Receipts retain immutable attempt/session identity, request fingerprint for
+remembered nonsecret commands, operation/repeat linkage, submission/outcome
+timestamps, shell/host identity and labels. They contain no command body, raw
+input, transcript, environment or credential. Unremembered input has no stored
+request fingerprint. Admission persists the initial metadata before submitting
+input; an initial storage failure refuses submission. A later update failure
+is exposed as receiptIssue without inventing a different execution outcome.
+An admission/preparation failure before any input write reserves the original
+attempt and reports not_submitted/not_started. Recovery of that same RID never
+turns it into fresh execution after storage recovers. This differs from an
+uncertain pipe write after submission, which remains unknown. An intentional
+new attempt always needs a new request identity.
+
+Retention is capped at 1024 records with seven-day visibility. Expired owned
+metadata is reclaimed when admitting a new receipt, including abandoned atomic
+write temporaries. There is no background cleanup service or raw-output disk
+retention. A full unexpired store refuses further retained admissions rather
+than silently losing identities. Disabling retention affects future attempts;
+it does not erase earlier metadata.
+
+After Host restart, completed stored outcomes remain readable, while incomplete
+snapshots are unknown. A stored running snapshot is never current liveness
+proof. Old live SIDs still return terminal_owner_lost; receipt reads create no
+shell and retain no old output. Missing/expired metadata never makes retry safe.
+Metadata reads and receipt lookup do not execute, renew expiry or rewrite state.
+
+Detailed status also exposes observed session age, input/read/reconnect/handoff
+counts and exact duplicate deliveries prevented. These are local counters, not
+claims about authentication repetitions avoided or measured token savings.
 
 Clients establish a RID before sending terminal requests, including before
 the first named-pipe frame. An exact repeated delivery RID returns the
@@ -142,7 +244,12 @@ Do not put secrets in remembered commands. Unremembered input does not promise
 that an arbitrary program will not echo it; credential handling is outside
 this phase.
 
-Cursors count original output bytes. max is 4..65536 (default 4096) bytes of
+The opt-in receipt store above is separate from this raw-content prohibition
+and from the generic job database. Its body-free metadata does not make shells,
+commands, raw output or prepared environments survive a restart.
+
+Cursors count original application-output bytes, excluding the tracked helper's
+internal boundary marker. max is 4..65536 (default 4096) bytes of
 retained output. fmt=text returns UTF-8 text and does not split a trailing
 scalar while more output may arrive. At EOF an incomplete scalar advances
 with explicit encodingLoss rather than leaving a stuck cursor. Invalid

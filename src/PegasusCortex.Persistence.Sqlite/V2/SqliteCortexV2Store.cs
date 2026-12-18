@@ -222,15 +222,36 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
     /// evaluated inside the same immediate transaction. Any conflict or stale
     /// precondition rolls the entire batch back.
     /// </summary>
-    public async ValueTask<SqliteCortexV2BatchWriteResult> AppendBatchAsync(
+    public ValueTask<SqliteCortexV2BatchWriteResult> AppendBatchAsync(
         IReadOnlyList<SqliteCortexV2AppendRequest> requests,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AppendBatchCoreAsync(requests, namespaceGuards: null, cancellationToken);
+
+    /// <summary>
+    /// Appends against a bounded read snapshot. Namespace guards are checked once
+    /// inside the immediate transaction, before any new revision is staged.
+    /// Exact retained replays survive changed guards; divergent replays conflict.
+    /// </summary>
+    public ValueTask<SqliteCortexV2BatchWriteResult> AppendBatchAsync(
+        IReadOnlyList<SqliteCortexV2AppendRequest> requests,
+        IReadOnlyList<SqliteCortexV2NamespaceRevisionGuard> namespaceGuards,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(namespaceGuards);
+        return AppendBatchCoreAsync(requests, namespaceGuards, cancellationToken);
+    }
+
+    private async ValueTask<SqliteCortexV2BatchWriteResult> AppendBatchCoreAsync(
+        IReadOnlyList<SqliteCortexV2AppendRequest> requests,
+        IReadOnlyList<SqliteCortexV2NamespaceRevisionGuard>? namespaceGuards,
+        CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(requests);
         if (requests.Count is < 1 or > 256)
             throw new ArgumentOutOfRangeException(nameof(requests));
         var validated = requests.Select(ValidateAppend).ToArray();
+        var guards = namespaceGuards is null ? null : ValidateNamespaceRevisionGuards(namespaceGuards);
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
         await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -240,11 +261,47 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
             await ConfigureConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
             await using var transaction = connection.BeginTransaction(deferred: false);
 
-            var results = new List<SqliteCortexV2WriteResult>(validated.Length);
-            foreach (var item in validated)
+            SqliteCortexV2WriteResult?[]? replays = null;
+            if (guards is not null)
             {
-                var result = await AppendInTransactionAsync(
-                    connection, transaction, item, cancellationToken).ConfigureAwait(false);
+                replays = new SqliteCortexV2WriteResult?[validated.Length];
+                for (var index = 0; index < validated.Length; index++)
+                {
+                    var prepared = await PrepareAppendAsync(
+                        connection, transaction, validated[index], cancellationToken).ConfigureAwait(false);
+                    replays[index] = prepared.Replay;
+                    if (prepared.Replay is { Disposition: SqliteCortexV2WriteDispositions.Conflict } conflict)
+                        return new(false, SqliteCortexV2WriteDispositions.Conflict, [conflict]);
+                }
+
+                // All exact replays return their original receipts without
+                // reinterpreting a later project snapshot as a new precondition.
+                var firstNew = Array.FindIndex(replays, result => result is null);
+                if (firstNew >= 0)
+                {
+                    foreach (var guard in guards)
+                    {
+                        var revisionCount = await ReadNamespaceRevisionCountAsync(
+                            connection, transaction, guard.Namespace, cancellationToken).ConfigureAwait(false);
+                        if (revisionCount == guard.ExpectedRevisionCount)
+                            continue;
+
+                        var rejected = validated[firstNew];
+                        return new(false, SqliteCortexV2WriteDispositions.StaleRevision,
+                        [
+                            new(SqliteCortexV2WriteDispositions.StaleRevision,
+                                rejected.Namespace, rejected.Kind, rejected.RecordId,
+                                Revision: null, ActualRevision: null, RevisionHash: null, ContentHash: null)
+                        ]);
+                    }
+                }
+            }
+
+            var results = new List<SqliteCortexV2WriteResult>(validated.Length);
+            for (var index = 0; index < validated.Length; index++)
+            {
+                var result = replays?[index] ?? await AppendInTransactionAsync(
+                    connection, transaction, validated[index], cancellationToken).ConfigureAwait(false);
                 results.Add(result);
                 if (result.Disposition is SqliteCortexV2WriteDispositions.Conflict or
                     SqliteCortexV2WriteDispositions.StaleRevision)
@@ -253,6 +310,9 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
                 }
             }
 
+            for (var index = 0; index < validated.Length; index++)
+                if (results[index].Disposition == SqliteCortexV2WriteDispositions.Appended)
+                    validated[index].RequireCurrentBeforeCommit?.Invoke();
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             var disposition = results.All(result =>
                 result.Disposition == SqliteCortexV2WriteDispositions.Idempotent)
@@ -264,6 +324,45 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
         {
             _writer.Release();
         }
+    }
+
+    private async ValueTask<AppendPreparation> PrepareAppendAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        SqliteCortexV2AppendRequest validated,
+        CancellationToken cancellationToken)
+    {
+        var baseRevision = validated.ExpectedRevision == 0
+            ? null
+            : await ReadRevisionMetadataAsync(
+                connection, transaction, validated.Namespace, validated.Kind,
+                validated.RecordId, validated.ExpectedRevision, cancellationToken).ConfigureAwait(false);
+        var suppliedContent = validated.ContentUtf8?.ToArray();
+        var effectiveContentHash = suppliedContent is null
+            ? baseRevision?.ContentHash
+            : Sha256(suppliedContent);
+        var requestHash = RequestHash(validated, effectiveContentHash ?? "missing-base");
+        var replay = await FindIdempotencyAsync(
+            connection, transaction, validated.Namespace, validated.Actor,
+            validated.IdempotencyKey, cancellationToken).ConfigureAwait(false);
+        SqliteCortexV2WriteResult? result = null;
+        if (replay is not null)
+        {
+            // Retained identity is never reinterpreted as a new request if its
+            // exact payload is unavailable. Replay uses the same verified reader.
+            var exact = string.Equals(replay.RequestHash, requestHash, StringComparison.Ordinal);
+            if (exact)
+                _ = await ReadPayloadAsync(
+                    connection, transaction, replay.ContentHash, cancellationToken).ConfigureAwait(false);
+            result = exact
+                ? new(SqliteCortexV2WriteDispositions.Idempotent,
+                    replay.Namespace, replay.Kind, replay.RecordId, replay.Revision,
+                    replay.Revision, replay.RevisionHash, replay.ContentHash)
+                : new(SqliteCortexV2WriteDispositions.Conflict,
+                    validated.Namespace, validated.Kind, validated.RecordId,
+                    Revision: null, ActualRevision: null, RevisionHash: null, ContentHash: null);
+        }
+        return new(baseRevision, suppliedContent, effectiveContentHash, requestHash, result);
     }
 
     private async ValueTask<SqliteCortexV2WriteResult> AppendInTransactionAsync(
@@ -278,55 +377,14 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
             await EnsureNamespaceAsync(connection, transaction, validated.Namespace, namespaceToken, now, cancellationToken)
                 .ConfigureAwait(false);
 
-            var baseRevision = validated.ExpectedRevision == 0
-                ? null
-                : await ReadRevisionMetadataAsync(
-                    connection,
-                    transaction,
-                    validated.Namespace,
-                    validated.Kind,
-                    validated.RecordId,
-                    validated.ExpectedRevision,
-                    cancellationToken).ConfigureAwait(false);
-            var suppliedContent = validated.ContentUtf8?.ToArray();
-            var effectiveContentHash = suppliedContent is null
-                ? baseRevision?.ContentHash
-                : Sha256(suppliedContent);
-            var requestHash = RequestHash(validated, effectiveContentHash ?? "missing-base");
-
-            var replay = await FindIdempotencyAsync(
-                connection,
-                transaction,
-                validated.Namespace,
-                validated.Actor,
-                validated.IdempotencyKey,
-                cancellationToken).ConfigureAwait(false);
-            if (replay is not null)
-            {
-                // Retained identity is never reinterpreted as a new request if its
-                // exact payload is unavailable. Replay uses the same verified reader.
-                if (string.Equals(replay.RequestHash, requestHash, StringComparison.Ordinal))
-                    _ = await ReadPayloadAsync(connection, transaction, replay.ContentHash, cancellationToken).ConfigureAwait(false);
-                return string.Equals(replay.RequestHash, requestHash, StringComparison.Ordinal)
-                    ? new(
-                        SqliteCortexV2WriteDispositions.Idempotent,
-                        replay.Namespace,
-                        replay.Kind,
-                        replay.RecordId,
-                        replay.Revision,
-                        replay.Revision,
-                        replay.RevisionHash,
-                        replay.ContentHash)
-                    : new(
-                        SqliteCortexV2WriteDispositions.Conflict,
-                        validated.Namespace,
-                        validated.Kind,
-                        validated.RecordId,
-                        null,
-                        null,
-                        null,
-                        null);
-            }
+            var prepared = await PrepareAppendAsync(
+                connection, transaction, validated, cancellationToken).ConfigureAwait(false);
+            if (prepared.Replay is not null)
+                return prepared.Replay;
+            var baseRevision = prepared.BaseRevision;
+            var suppliedContent = prepared.SuppliedContent;
+            var effectiveContentHash = prepared.EffectiveContentHash;
+            var requestHash = prepared.RequestHash;
 
             var head = await ReadHeadMetadataAsync(
                 connection,
@@ -349,6 +407,16 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
                     head?.RevisionHash,
                     head?.ContentHash);
             }
+
+            // An exact replay above remains readable, but no later write lane may
+            // strip a host-created baseline marker, including raw/import adapters.
+            if (validated.Kind == "knowledge" && actualRevision > 0)
+                await RequireMutableProgressHeadAsync(connection, transaction, validated, actualRevision, cancellationToken).ConfigureAwait(false);
+            if (validated.Kind == "knowledge")
+                await RequireRetainedEvidenceCreationAsync(connection, transaction, validated, cancellationToken).ConfigureAwait(false);
+            if (validated.RequiredRetainedCopyPayloads is { } requiredCopies)
+                await RequireRetainedCopyPayloadsAsync(connection, transaction, validated.Namespace,
+                    requiredCopies, cancellationToken).ConfigureAwait(false);
 
             if (validated.ExpectedRevision == 0 && suppliedContent is null)
                 throw new ArgumentException("A new Cortex v2 record requires exact UTF-8 content.", nameof(validated));
@@ -1555,7 +1623,19 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
                 "A supplied idempotency fingerprint must be one lowercase SHA-256 value.",
                 nameof(value.IdempotencyFingerprint));
         }
-        return value with { Tags = Array.AsReadOnly(tags), ContentUtf8 = value.ContentUtf8?.ToArray() };
+        var requiredCopies = value.RequiredRetainedCopyPayloads?.ToArray();
+        if (requiredCopies is not null)
+        {
+            if (value.Kind != "task" || requiredCopies.Length < 1 ||
+                requiredCopies.Length > Pegasus.Cortex.Contracts.V2.CortexTaskWorkflowLimitsV2.MaximumEvidence || requiredCopies.Any(witness =>
+                    witness?.Record is null || witness.Record.Namespace != value.Namespace ||
+                    witness.Record.RecordType != Pegasus.Cortex.Contracts.V2.CortexRecordTypeV2.Knowledge || witness.Record.Revision != 1 ||
+                    !SqliteCortexV2ColdPayloadFiles.IsHash(witness.RevisionHash) || !SqliteCortexV2ColdPayloadFiles.IsHash(witness.ContentHash)))
+                throw new ArgumentException("A retained-copy payload witness requires at most sixteen exact same-namespace Knowledge@1 references.");
+            foreach (var witness in requiredCopies) RequireIdentifier(witness.Record.RecordId, nameof(witness.Record.RecordId));
+        }
+        return value with { Tags = Array.AsReadOnly(tags), ContentUtf8 = value.ContentUtf8?.ToArray(),
+            RequiredRetainedCopyPayloads = requiredCopies is null ? null : Array.AsReadOnly(requiredCopies) };
     }
 
     private SqliteCortexV2SearchRequest ValidateSearch(SqliteCortexV2SearchRequest? request)
@@ -2400,6 +2480,12 @@ public sealed partial class SqliteCortexV2Store : IAsyncDisposable
     private void ThrowIfDisposed() =>
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+    private sealed record AppendPreparation(
+        RevisionMetadata? BaseRevision,
+        byte[]? SuppliedContent,
+        string? EffectiveContentHash,
+        string RequestHash,
+        SqliteCortexV2WriteResult? Replay);
     private sealed record RevisionMetadata(long Revision, string RevisionHash, string ContentHash);
     private sealed record IdempotencyMetadata(
         string Namespace,

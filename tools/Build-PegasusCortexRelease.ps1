@@ -7,6 +7,10 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# The legacy release path can produce an installer that reaches adjacent
+# payloads before native bootstrap admission. Keep this non-bypassable until
+# the new producer and its real protected-startup qualification are complete.
+throw 'Cortex release production is held: the protected installer bootstrap is incomplete and not yet qualified.'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'CortexBuildWorkspace.ps1')
 $version = Get-Content -LiteralPath (Join-Path $root 'VERSION.json') -Raw | ConvertFrom-Json

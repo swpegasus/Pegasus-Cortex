@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>managed-verifier</AssemblyName>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PegasusCortex.Setup\PegasusCortex.Setup.csproj" />
+    <Compile Include="..\..\third_party\SharedInstallerBootstrap\v1\BootstrapContracts.cs" Link="Shared\BootstrapContracts.cs" />
+    <Compile Include="..\..\third_party\SharedInstallerBootstrap\v1\NativeHandoff.cs" Link="Shared\NativeHandoff.cs" />
+    <Compile Include="..\..\third_party\SharedInstallerBootstrap\v1\EmbeddedBootstrapIdentity.cs" Link="Shared\EmbeddedBootstrapIdentity.cs" />
+    <Compile Include="..\..\third_party\SharedInstallerBootstrap\v1\BootstrapControlPipe.cs" Link="Shared\BootstrapControlPipe.cs" />
+    <Compile Include="..\..\third_party\SharedInstallerBootstrap\v1\OriginalChildLifetime.cs" Link="Shared\OriginalChildLifetime.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="PegasusCortex.SetupBootstrap.Tests" />
+  </ItemGroup>
+</Project>

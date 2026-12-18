@@ -28,10 +28,17 @@ internal static class CortexCodexIntegration
         CortexInstallPackageOptions options, CortexProductLayout layout,
         Func<string, CortexCodexGuidancePlan> prepareGuidance,
         Func<string>? resolveDefaultHome = null,
-        string sharedEndpoint = CortexCodexMcpRegistration.DefaultSharedEndpoint)
+        string sharedEndpoint = CortexCodexMcpRegistration.DefaultSharedEndpoint,
+        bool requireEnabledRegistration = false)
     {
         var registerAction = EffectiveAction(options.CodexRegisterAction, options.CodexRegister);
         var guidanceAction = EffectiveAction(options.CodexGuidanceAction, options.CodexGuidance);
+        if (options.CodexConnectionId is not null)
+        {
+            _ = CortexSetupCommandLine.RequireConnectionId(options.CodexConnectionId);
+            if (registerAction != CortexCodexFeatureAction.Install)
+                throw new ArgumentException("A connection ID requires registration install.");
+        }
         // Ordinary install/upgrade/repair deliberately leaves optional Codex
         // integrations alone. In particular, it does not read their receipt,
         // resolve a user home, or inspect either external target.
@@ -50,7 +57,8 @@ internal static class CortexCodexIntegration
         };
         RequireInstallingOwner(layout, accessSelection);
         var registration = registerAction == CortexCodexFeatureAction.Install
-            ? CortexCodexMcpRegistration.Prepare(Path.Combine(selection.Home!, "config.toml"), layout.InstallRoot, sharedEndpoint)
+            ? CortexCodexMcpRegistration.Prepare(Path.Combine(selection.Home!, "config.toml"), layout.InstallRoot,
+                sharedEndpoint, options.CodexConnectionId, requireEnabledRegistration)
             : null;
         var guidance = guidanceAction == CortexCodexFeatureAction.Install ? prepareGuidance(selection.AgentsPath!) : null;
         var registrationRemoval = registerAction == CortexCodexFeatureAction.Remove && previous?.Register == true

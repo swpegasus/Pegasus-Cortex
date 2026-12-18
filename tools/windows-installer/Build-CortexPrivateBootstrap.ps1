@@ -1,0 +1,200 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ProjectRoot,
+    [Parameter(Mandatory)][string]$ProductPackageRoot,
+    [Parameter(Mandatory)][string]$Workspace,
+    [Parameter(Mandatory)][string]$OutputExecutable,
+    [Parameter(Mandatory)][string]$ReleaseVersion,
+    [Parameter(Mandatory)][string]$FileVersion,
+    [Parameter(Mandatory)][string]$PublisherThumbprint,
+    [string]$Provider = 'Microsoft Software Key Storage Provider'
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+# This source describes the real assembly sequence, but cannot create any
+# artifact until protected-load, transfer/crash and fresh-machine evidence are
+# reviewed and this explicit hold is deliberately removed. Test-only native
+# build switches must never be used by this producer.
+throw 'Cortex private bootstrap assembly is held: runtime qualification is incomplete.'
+
+$root = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\','/')
+. (Join-Path $root 'tools\CortexBuildWorkspace.ps1')
+$work = Assert-CortexBuildPath -Path (Join-Path $Workspace 'private-bootstrap') -Boundary (Join-Path $root 'artifacts\build')
+$output = [IO.Path]::GetFullPath($OutputExecutable)
+$packageBoundary = [IO.Path]::GetFullPath((Join-Path $root 'artifacts\release\.cortex-installer-staging')).TrimEnd('\','/')
+if (-not [string]::Equals([IO.Path]::GetDirectoryName($output), $packageBoundary, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'The private outer must be created only in the owned installer staging directory.'
+}
+if ($ReleaseVersion -cnotmatch '^[12]\.\d{4}\.\d{2}\.\d{2}\.\d{2}\.\d{2}\.[A-D]$' -or
+    $FileVersion -cnotmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
+    [IO.Path]::GetFileName($output) -cne 'PegasusCortexInstaller.exe') {
+    throw 'Private bootstrap release identity is invalid.'
+}
+if (Test-Path -LiteralPath $output) { throw 'The public installer output already exists.' }
+$version = Get-Content -LiteralPath (Join-Path $root 'VERSION.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if ([string]$version.releaseVersion -cne $ReleaseVersion -or [string]$version.fileVersion -cne $FileVersion) {
+    throw 'Bootstrap and product release identities differ.'
+}
+$productAdmission = & (Join-Path $root 'tools\signing\Test-PegasusSignedPackage.ps1') `
+    -PackageRoot $ProductPackageRoot -Role product -ReleaseVersion $ReleaseVersion
+if (-not $productAdmission.Valid -or
+    [string]$productAdmission.RootThumbprint -cne 'C5A084A372E3FD021A91C3B8A17F4C0F14C0A8CB' -or
+    [string]$productAdmission.PublisherThumbprint -cne '6AE355621D021F7189D9511488DB4A8CB6240F12' -or
+    $PublisherThumbprint -ine [string]$productAdmission.PublisherThumbprint) {
+    throw 'The private bootstrap product does not match the pinned release publisher.'
+}
+
+# These identify the source generation used by the prepared fixture; they do
+# not assert that the fixture was run or that the generation was qualified.
+$fixtureInputs = [ordered]@{
+    'tools/windows-installer/native/ProtectedStage.cpp' = '7c1564d7997c8976150bc8c5b3377f5a3c015940aab45ff9f6040eae0d8acd93'
+    'tools/windows-installer/native/ProtectedStage.h' = 'a178c560c907b5558d3f7df84b45ed8784669eb6d5ce5113882e854e27ba6ecf'
+    'tools/windows-installer/native/ResourceFile.cpp' = '378bad4b59f9f9cfb2da6644a26641b1ec3254662036903ca2a3ebf934ec4f8f'
+    'tools/windows-installer/native/ResourceFile.h' = '2ba68d037717b63317e7fc9f2b0b5a48bc81520f290bbb333ff193389576ef26'
+    'tools/windows-installer/native/ChildLaunch.cpp' = '181394e11b139ba26c05866e8493e927ad665059b181083298a5d1e0ed297e8d'
+    'tools/windows-installer/native/ChildLaunch.h' = 'e902a2986dc8d224bd460f7da8748b5fd76c6e6abaa49411f4b32ac7bd629dbe'
+}
+foreach ($relative in $fixtureInputs.Keys) {
+    if ((Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $fixtureInputs[$relative]) {
+        throw "Protected-stage source differs from the prepared fixture: $relative"
+    }
+}
+$shared = Join-Path $root 'third_party\SharedInstallerBootstrap\v1'
+$manifestPath = Join-Path $shared 'source-manifest.v1.json'
+if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5c848617f9a68b9b71bd441d687c1e71fc24ea0ca04188839a216d2e68e37984') {
+    throw 'The shared bootstrap source manifest differs from its reviewed snapshot.'
+}
+foreach ($item in @(
+    @('LICENSE','d898c7e77d3288b6e97c6a2f47d2107d20e96b45b41ba93c7d749d37846434df'),
+    @('PROVENANCE.md','1c5a24bca42bb8b76369f1633e40c5a50c61d8bf068ca02c46eded1f8af7cec6')
+)) {
+    if ((Get-FileHash -LiteralPath (Join-Path $shared $item[0]) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item[1]) {
+        throw 'The shared bootstrap license or provenance differs from its reviewed snapshot.'
+    }
+}
+$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$names = @('BootstrapContracts.cs','BootstrapControlPipe.cs','EmbeddedBootstrapIdentity.cs','NativeHandoff.cs','OriginalChildLifetime.cs')
+if ($manifest.schema -cne 'pegasus.shared-installer-bootstrap.source-manifest/1' -or $manifest.sourceVersion -cne '1.0.1-source' -or
+    @($manifest.files).Count -ne $names.Count) { throw 'The shared bootstrap manifest is invalid.' }
+foreach ($name in $names) {
+    $row = @($manifest.files | Where-Object { $_.path -ceq $name })
+    if ($row.Count -ne 1) { throw 'The shared bootstrap source inventory is incomplete.' }
+    $file = Get-Item -LiteralPath (Join-Path $shared $name) -Force
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne [long]$row[0].bytes -or
+        (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$row[0].sha256) {
+        throw 'The shared bootstrap source does not match its reviewed inventory.'
+    }
+}
+
+$dotnet = Join-Path ${env:ProgramFiles} 'dotnet\dotnet.exe'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf) -or -not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+    throw 'The .NET SDK and Visual Studio C++ build tools are required.'
+}
+$installation = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild `
+    Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.Windows11SDK.26100 -property installationPath)
+if ($LASTEXITCODE -ne 0 -or $installation.Count -ne 1) { throw 'Visual Studio C++ tools and the Windows 11 SDK are required.' }
+$msbuild = Join-Path $installation[0] 'MSBuild\Current\Bin\MSBuild.exe'
+foreach ($path in @($msbuild,
+    (Join-Path $installation[0] 'MSBuild\Microsoft\VC\v180\Platforms\x64\PlatformToolsets\v145\Toolset.props'),
+    (Join-Path $installation[0] 'MSBuild\Microsoft\VC\v180\Platforms\Win32\PlatformToolsets\v145\Toolset.props'))) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'The exact required MSBuild and v145 x64/Win32 toolsets are unavailable.' }
+}
+# TODO: replace this runner with the reviewed shared process-cohort owner and
+# retain exact inputs through terminal child/descendant observation. The fixed
+# hold above must remain until that custody and runtime evidence are complete.
+function Invoke-RequiredBuild([string]$Executable, [string[]]$Arguments, [string]$Directory) {
+    $result = Invoke-CortexBuildProcess -Executable $Executable -Arguments $Arguments -WorkingDirectory $Directory -TimeoutSeconds 1800
+    if ($result.ExitCode -ne 0) { throw ('Private bootstrap build failed: ' + (Get-CortexBuildProcessOutputTail -Text ($result.StandardOutput + "`n" + $result.StandardError))) }
+}
+
+if (Test-Path -LiteralPath $work) { throw 'An earlier private bootstrap workspace exists; inspect it before cleanup.' }
+New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+foreach ($name in @('managed','guard-generated','guard-win32','guard-obj','inner','outer-generated','outer-x64','outer-obj')) {
+    New-Item -ItemType Directory -Path (Join-Path $work $name) -ErrorAction Stop | Out-Null
+}
+# Use the one stable versioned cache admitted against the complete pinned ZIP.
+# Before opening the fixed hold, the shared build-custody owner must retain the
+# exact compiler/plugin/include cohort from admission through compiler exit.
+$nsis = & (Join-Path $root 'tools\dependencies\Get-NsisBuildTool.ps1')
+$compiler = [string]$nsis.Compiler
+$systemDll = Join-Path ([string]$nsis.Root) 'Plugins\x86-unicode\System.dll'
+if ((Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash.ToLowerInvariant() -cne '25d1aa7081db1a9de9690b59983f9652b7409a189c3444328cc1841eff693e8d' -or
+    (Get-FileHash -LiteralPath $systemDll -Algorithm SHA256).Hash.ToLowerInvariant() -cne '996645d7f16a6294babb6da83478062aed7b72318d7a51b66e90ab5d3edc51a5') {
+    throw 'NSIS compiler or plugin differs from the prepared integrity fixture.'
+}
+$managed = Join-Path $work 'managed\managed-verifier.exe'
+$managedProject = Join-Path $root 'src\PegasusCortex.SetupBootstrap\PegasusCortex.SetupBootstrap.csproj'
+Invoke-RequiredBuild $dotnet @('restore', $managedProject, '--runtime','win-x64','--configfile',(Join-Path $root 'NuGet.Config'),
+    '--force-evaluate','--disable-parallel','-p:Configuration=Release','-p:SelfContained=true',
+    '-p:PublishReadyToRun=false','-p:PublishAot=false','-p:NuGetAudit=false',
+    '-p:PublishTrimmed=false','-p:EnableCompressionInSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true') $root
+Invoke-RequiredBuild $dotnet @('publish', $managedProject, '--configuration','Release','--runtime','win-x64',
+    '--self-contained','true','--no-restore','--disable-build-servers','--output',(Join-Path $work 'managed'),
+    '-nodeReuse:false','-p:UseSharedCompilation=false','-p:PublishReadyToRun=false','-p:PublishAot=false',
+    '-p:EnableSourceLink=false',('-p:PathMap=' + $root + '=/_/Cortex'),'-p:PublishTrimmed=false',
+    '-p:EnableCompressionInSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true') $root
+if (-not (Test-Path -LiteralPath $managed -PathType Leaf)) { throw 'The self-contained managed verifier is missing.' }
+$managedHash = (Get-FileHash -LiteralPath $managed -Algorithm SHA256).Hash.ToLowerInvariant()
+& (Join-Path $root 'tools\windows-installer\New-PegasusManagedGuardHeader.ps1') -ProductRole cortex -ManagedVerifier $managed `
+    -OutputHeader (Join-Path $work 'guard-generated\PegasusGuardIdentity.generated.h') | Out-Null
+Invoke-RequiredBuild $msbuild @((Join-Path $root 'tools\windows-installer\native\PegasusBootstrapGuard.vcxproj'),
+    '/p:Configuration=Release','/p:Platform=Win32','/nodeReuse:false',('/p:BootstrapGeneratedDir=' + (Join-Path $work 'guard-generated')),
+    ('/p:OutDir=' + (Join-Path $work 'guard-win32') + '\'),('/p:IntDir=' + (Join-Path $work 'guard-obj') + '\')) $root
+$guard = Join-Path $work 'guard-win32\PegasusBootstrap.dll'
+$guardHash = (Get-FileHash -LiteralPath $guard -Algorithm SHA256).Hash.ToLowerInvariant()
+Import-Module (Join-Path $root 'tools\windows-installer\PegasusWindowsInstaller.psm1') -Force
+$definition = Read-PegasusInstallerDefinition -Path (Join-Path $root 'deploy\x64\windows-installer.json')
+$definition.releaseVersion = $ReleaseVersion; $definition.fileVersion = $FileVersion; $definition.launchPath = 'PegasusCortex.exe'
+$inner = Join-Path $work 'inner\inner-installer.exe'
+$source = New-PegasusWindowsInstallerSource -Definition $definition -ProductDirectory $ProductPackageRoot -OutputExecutable $inner `
+    -PrivateBootstrapGuardDirectory (Join-Path $work 'guard-win32') -PrivateBootstrapGuardSha256 $guardHash `
+    -PublisherThumbprint $PublisherThumbprint -Provider $Provider
+$sourcePath = Join-Path $work 'inner\private-installer.nsi'
+[IO.File]::WriteAllText($sourcePath, $source, [Text.UTF8Encoding]::new($false))
+Invoke-RequiredBuild $compiler @('/V3','/WX','/NOCONFIG','/OUTPUTCHARSET','UTF8',$sourcePath) $work
+if ((Get-FileHash -LiteralPath $managed -Algorithm SHA256).Hash.ToLowerInvariant() -cne $managedHash) { throw 'The managed verifier changed after guard generation.' }
+& (Join-Path $root 'tools\windows-installer\New-PegasusBootstrapResources.ps1') -ProductRole cortex -ReleaseVersion $ReleaseVersion `
+    -ManagedVerifier $managed -InnerInstaller $inner -OutputDirectory (Join-Path $work 'outer-generated') | Out-Null
+if ((Get-FileHash -LiteralPath $managed -Algorithm SHA256).Hash.ToLowerInvariant() -cne $managedHash) { throw 'The embedded verifier generation differs from the guard.' }
+$versionWords = $FileVersion.Replace('.', ',')
+$versionResource = @"
+1 VERSIONINFO
+FILEVERSION $versionWords
+PRODUCTVERSION $versionWords
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Pegasus\0"
+      VALUE "FileDescription", "Pegasus Cortex unified Prod Alpha installer\0"
+      VALUE "FileVersion", "$FileVersion\0"
+      VALUE "ProductName", "Pegasus Cortex\0"
+      VALUE "ProductVersion", "$ReleaseVersion\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"@
+[IO.File]::AppendAllText((Join-Path $work 'outer-generated\BootstrapResources.generated.rc'), "`n" + $versionResource, [Text.UTF8Encoding]::new($false))
+# Native project remains explicitly blocked for production until qualification;
+# do not pass its fixture-only EnableIncompleteBootstrap property here.
+Invoke-RequiredBuild $msbuild @((Join-Path $root 'tools\windows-installer\native\PegasusInstallerBootstrap.vcxproj'),
+    '/p:Configuration=Release','/p:Platform=x64','/nodeReuse:false',('/p:BootstrapGeneratedDir=' + (Join-Path $work 'outer-generated')),
+    ('/p:OutDir=' + (Join-Path $work 'outer-x64') + '\'),('/p:IntDir=' + (Join-Path $work 'outer-obj') + '\')) $root
+$outer = Join-Path $work 'outer-x64\PegasusInstallerBootstrap.exe'
+if (-not (Test-Path -LiteralPath $outer -PathType Leaf)) { throw 'The native outer installer is missing.' }
+$identity = [Diagnostics.FileVersionInfo]::GetVersionInfo($outer)
+if ($identity.ProductVersion -cne $ReleaseVersion -or $identity.FileVersion -cne $FileVersion) {
+    throw 'The native outer installer release metadata is invalid.'
+}
+Copy-Item -LiteralPath $outer -Destination $output -ErrorAction Stop

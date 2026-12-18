@@ -45,6 +45,8 @@ public sealed record SqliteCortexV2KnowledgeSeedResult(
 /// </summary>
 public sealed partial class SqliteCortexV2OperationalStore :
     ICortexV2Store,
+    ICortexJobEvidenceCopyStoreV2,
+    ICortexRetainedEvidenceWorkflowStoreV2,
     ICortexKnowledgeSpaceMapper,
     IAsyncDisposable
 {
@@ -388,6 +390,11 @@ public sealed partial class SqliteCortexV2OperationalStore :
     {
         var record = await ReadTypedAsync(
             request.Namespace, request.RecordType, request.RecordId, request.Revision, cancellationToken).ConfigureAwait(false);
+        if (record.Kind == KnowledgeKind && (record.EventType is "RetainJobEvidence" or "ReleaseJobEvidence" ||
+            ParseKnowledgeMetadata(record.AttributesJson).RetainedJobEvidence is not null))
+            record = await _store.ReadVerifiedKnowledgeRevisionAsync(record.Namespace, record.RecordId,
+                record.Revision, cancellationToken).ConfigureAwait(false) ??
+                throw new KeyNotFoundException("The exact retained evidence revision is unavailable.");
         return new(
             [request.Namespace],
             request.RecordType,
@@ -396,10 +403,17 @@ public sealed partial class SqliteCortexV2OperationalStore :
             record.Kind == TaskKind ? ToTask(record) : ToKnowledge(record));
     }
 
-    public async ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
+    public ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
         CortexTaskCommandV2 command,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => ExecuteTaskCoreAsync(command, cancellationToken, null, null);
+
+    private async ValueTask<CortexTaskResultV2> ExecuteTaskCoreAsync(
+        CortexTaskCommandV2 command, CancellationToken cancellationToken,
+        ICortexRetainedProjectionVerifier? retainedVerifier, ICortexLocalWriteAdmission? localAdmission)
     {
+        if (command.Action is CortexTaskActionV2.CaptureCheckpoint or CortexTaskActionV2.ProgressSince)
+            return await ExecuteProgressAsync(command, cancellationToken).ConfigureAwait(false);
+
         if (command.Action == CortexTaskActionV2.List)
         {
             var page = await _store.ListHeadsAsync(
@@ -461,10 +475,16 @@ public sealed partial class SqliteCortexV2OperationalStore :
 
         var provenance = command.EffectiveProvenance ??
             throw new InvalidDataException("A Cortex v2 task write requires Core-stamped effective provenance.");
+        if (command.Action == CortexTaskActionV2.ClaimNext)
+            return await ExecuteClaimNextAsync(command, provenance, cancellationToken).ConfigureAwait(false);
         var existing = command.Action == CortexTaskActionV2.Create
             ? null
             : await RequireHeadAsync(command.Namespace, TaskKind, command.TaskId!, cancellationToken)
                 .ConfigureAwait(false);
+        if (CortexTaskWorkflowPolicyV2.HasWorkflowInput(command) ||
+            existing is not null && ParseTaskMetadata(existing.AttributesJson).Workflow is not null)
+            return await ExecuteWorkflowTaskAsync(command, existing, provenance, cancellationToken,
+                retainedVerifier, localAdmission).ConfigureAwait(false);
         if (existing is not null && existing.Revision == command.ExpectedRevision)
             EnsureTaskTransitionAllowed(ToTask(existing), command.Action);
         var task = ApplyTaskCommand(command, existing is null ? null : ToTask(existing), provenance);
@@ -507,6 +527,8 @@ public sealed partial class SqliteCortexV2OperationalStore :
         CortexKnowledgeCommandV2 command,
         CancellationToken cancellationToken)
     {
+        if (command.Action == CortexKnowledgeActionV2.ReleaseJobEvidence)
+            throw WorkflowError("copy_context_required", "Retained evidence release requires the explicit local-write and pure-verifier capability.");
         if (command.Action == CortexKnowledgeActionV2.Analyze)
             return await AnalyzeKnowledgeAsync(command, cancellationToken).ConfigureAwait(false);
 
@@ -523,6 +545,8 @@ public sealed partial class SqliteCortexV2OperationalStore :
             ? null
             : await RequireHeadAsync(command.Namespace, KnowledgeKind, command.RecordId!, cancellationToken)
                 .ConfigureAwait(false);
+        if (existing is not null)
+            RequireMutableKnowledgeOrEvidence(ToKnowledge(existing));
         if (existing is not null && existing.Revision == command.ExpectedRevision)
             EnsureKnowledgeTransitionAllowed(ToKnowledge(existing), command.Action);
         var knowledge = ApplyKnowledgeCommand(command, existing is null ? null : ToKnowledge(existing), provenance);
@@ -618,6 +642,7 @@ public sealed partial class SqliteCortexV2OperationalStore :
             if (existing is not null)
             {
                 var current = ToKnowledge(existing);
+                RequireMutableKnowledgeOrEvidence(current);
                 var coordinate = $"{seed.Namespace}\n{seed.RecordId}";
                 var hasAdoption = adoptionByCoordinate.TryGetValue(coordinate, out var adoption);
                 if (hasAdoption)
@@ -810,6 +835,14 @@ public sealed partial class SqliteCortexV2OperationalStore :
         var task = ToTask(taskRecord);
         if (taskRecord.Revision == request.ExpectedRevision && task.Status == CortexTaskStatusV2.Archived)
             throw new InvalidOperationException("A Cortex v2 finish cannot mutate an archived task.");
+        if (task.Workflow is not null && taskRecord.Revision == request.ExpectedRevision)
+        {
+            if (request.TaskAction is CortexFinishTaskActionV2.Complete or CortexFinishTaskActionV2.Block)
+                throw new CortexTaskWorkflowExceptionV2("workflow_participant_required", "Managed completion and recovery use the typed task review/recover actions.");
+            if (request.TaskContent is not null && request.TaskContent != task.Content ||
+                request.TaskTitle is not null && request.TaskTitle != task.Title)
+                throw new CortexTaskWorkflowExceptionV2("workflow_participant_required", "Edit managed task bodies through the participant-bound typed task action.");
+        }
         var updatedTask = task with
         {
             Revision = task.Revision + 1,
@@ -842,7 +875,7 @@ public sealed partial class SqliteCortexV2OperationalStore :
             task.Status, task.Assignee, task.ClaimedBy, task.Dependencies, task.BlockedReason,
             task.CreatedAtUtc, task.UpdatedAtUtc, task.CompletedAtUtc, task.ArchivedAtUtc,
             task.Provenance, request.Checkpoint, request.Evidence, request.Handoff,
-            task.PhaseId, task.CheckpointSubject), CortexV2Json.Options);
+            task.PhaseId, task.CheckpointSubject, task.Workflow), CortexV2Json.Options);
         var finishFingerprint = JsonSerializer.Serialize(request, CortexV2Json.Options);
         var prospectiveReceipts = request.Knowledge.Select(value => new CortexKnowledgeReceiptV2(
             request.Namespace,
@@ -886,6 +919,7 @@ public sealed partial class SqliteCortexV2OperationalStore :
             {
                 prior = ToKnowledge(await RequireHeadAsync(
                     request.Namespace, KnowledgeKind, value.RecordId, cancellationToken).ConfigureAwait(false));
+                RequireMutableKnowledgeOrEvidence(prior);
                 if (prior.Revision == value.ExpectedRevision && prior.State != CortexKnowledgeStateV2.Active)
                     throw new InvalidOperationException("A Cortex v2 finish can revise only active knowledge.");
             }
@@ -1233,7 +1267,7 @@ public sealed partial class SqliteCortexV2OperationalStore :
         var metadata = attributesOverride ?? JsonSerializer.Serialize(new TaskMetadata(
             task.Status, task.Assignee, task.ClaimedBy, task.Dependencies, task.BlockedReason,
             task.CreatedAtUtc, task.UpdatedAtUtc, task.CompletedAtUtc, task.ArchivedAtUtc,
-            task.Provenance, null, null, null, task.PhaseId, task.CheckpointSubject), CortexV2Json.Options);
+            task.Provenance, null, null, null, task.PhaseId, task.CheckpointSubject, task.Workflow), CortexV2Json.Options);
         return new(
             task.Namespace, TaskKind, task.TaskId, expectedRevision,
             idempotencyKey, task.Provenance.Actor, eventType, task.Title,
@@ -1246,7 +1280,7 @@ public sealed partial class SqliteCortexV2OperationalStore :
         };
     }
 
-    private static SqliteCortexV2AppendRequest KnowledgeAppend(
+    internal static SqliteCortexV2AppendRequest KnowledgeAppend(
         CortexKnowledgeV2 value,
         string idempotencyKey,
         string eventType,
@@ -1258,14 +1292,15 @@ public sealed partial class SqliteCortexV2OperationalStore :
     {
         var metadata = JsonSerializer.Serialize(new KnowledgeMetadata(
             value.State, value.Kind, value.Tier, value.Provenance,
-            value.SupersededByRecordId, value.CreatedAtUtc, value.UpdatedAtUtc, value.ArchivedAtUtc),
+            value.SupersededByRecordId, value.CreatedAtUtc, value.UpdatedAtUtc, value.ArchivedAtUtc, value.ProgressBaseline,
+            value.RetainedJobEvidence),
             CortexV2Json.Options);
         return new(
             value.Namespace, KnowledgeKind, value.RecordId, expectedRevision,
             idempotencyKey, actorOverride ?? value.Provenance.Actor, eventType, value.Title,
             value.Tags, SanitizeSearchText(Truncate(value.Content, 1_024)),
             contentChanged ? content : null,
-            Searchable: value.State == CortexKnowledgeStateV2.Active,
+            Searchable: value.State == CortexKnowledgeStateV2.Active && value.ProgressBaseline is null && value.RetainedJobEvidence is null,
             metadata)
         {
             IdempotencyFingerprint = idempotencyFingerprint
@@ -1275,23 +1310,46 @@ public sealed partial class SqliteCortexV2OperationalStore :
     private static CortexTaskV2 ToTask(SqliteCortexV2Record record)
     {
         var metadata = ParseTaskMetadata(record.AttributesJson);
+        if (metadata.Workflow is not null)
+            CortexTaskWorkflowPolicyV2.ValidateStored(metadata.Workflow, record.Namespace, record.RecordId);
         return new(
             record.Namespace, record.RecordId, record.Revision, metadata.Status,
             record.Title, Encoding.UTF8.GetString(record.ContentUtf8), metadata.Assignee,
             metadata.ClaimedBy, metadata.Dependencies, metadata.BlockedReason,
             metadata.CreatedAtUtc, metadata.UpdatedAtUtc, metadata.CompletedAtUtc,
             metadata.ArchivedAtUtc, metadata.Provenance,
-            metadata.PhaseId, metadata.CheckpointSubject);
+            metadata.PhaseId, metadata.CheckpointSubject, metadata.Workflow);
     }
 
-    private static CortexKnowledgeV2 ToKnowledge(SqliteCortexV2Record record)
+    internal static CortexKnowledgeV2 ToKnowledge(SqliteCortexV2Record record)
     {
         var metadata = ParseKnowledgeMetadata(record.AttributesJson);
-        return new(
+        if ((record.EventType is "RetainJobEvidence" or "ReleaseJobEvidence") && metadata.RetainedJobEvidence is null)
+            throw new InvalidDataException("The retained evidence revision lost its immutable typed role.");
+        if (metadata.ProgressBaseline is { } baseline)
+        {
+            CortexProgressPolicyV2.ValidateStored(baseline, record.Namespace);
+            if (record.Revision != 1 || metadata.State != CortexKnowledgeStateV2.Active)
+                throw new InvalidDataException("The immutable progress marker has an invalid lifecycle.");
+        }
+        if (metadata.RetainedJobEvidence is { } evidence)
+        {
+            CortexJobEvidencePolicyV2.ValidateStored(evidence, record.Namespace, record.RecordId,
+                Encoding.UTF8.GetString(record.ContentUtf8));
+            if (metadata.ProgressBaseline is not null ||
+                record.EventType != (record.Revision == 1 ? "RetainJobEvidence" : "ReleaseJobEvidence") ||
+                record.Actor != (record.Revision == 1 ? evidence.Acquisition.Actor : evidence.Release?.Actor))
+                throw new InvalidDataException("The immutable retained evidence event or actor is inconsistent.");
+        }
+        var knowledge = new CortexKnowledgeV2(
             record.Namespace, record.RecordId, record.Revision, metadata.State,
             metadata.Kind, metadata.Tier, record.Title, Encoding.UTF8.GetString(record.ContentUtf8),
             record.Tags, metadata.Provenance, metadata.SupersededByRecordId,
-            metadata.CreatedAtUtc, metadata.UpdatedAtUtc, metadata.ArchivedAtUtc);
+            metadata.CreatedAtUtc, metadata.UpdatedAtUtc, metadata.ArchivedAtUtc, metadata.ProgressBaseline,
+            metadata.RetainedJobEvidence);
+        if (knowledge.RetainedJobEvidence is not null)
+            CortexJobEvidencePolicyV2.ValidateStoredKnowledge(knowledge);
+        return knowledge;
     }
 
     private static CortexTaskSummaryV2 ToTaskSummary(SqliteCortexV2Record record)
@@ -1307,7 +1365,8 @@ public sealed partial class SqliteCortexV2OperationalStore :
         task.Assignee, task.ClaimedBy,
         TruncateNullable(task.BlockedReason, CortexV2Limits.MaximumReceiptReasonCharacters),
         task.PhaseId,
-        TruncateNullable(task.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), task.Provenance.VerifiedSource);
+        TruncateNullable(task.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), task.Provenance.VerifiedSource,
+        CortexTaskWorkflowPolicyV2.ToSummary(task.Workflow));
 
     private static CortexTaskSummaryV2 ToTaskSummary(
         SqliteCortexV2HeadProjection projection,
@@ -1322,7 +1381,8 @@ public sealed partial class SqliteCortexV2OperationalStore :
         metadata.ClaimedBy,
         TruncateNullable(metadata.BlockedReason, CortexV2Limits.MaximumReceiptReasonCharacters),
         metadata.PhaseId,
-        TruncateNullable(metadata.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), metadata.Provenance.VerifiedSource);
+        TruncateNullable(metadata.CheckpointSubject, CortexV2Limits.MaximumCheckpointSubjectCharacters), metadata.Provenance.VerifiedSource,
+        CortexTaskWorkflowPolicyV2.ToSummary(metadata.Workflow));
 
     private static CortexKnowledgeReceiptV2 ToKnowledgeReceipt(CortexKnowledgeV2 value) => new(
         value.Namespace,
@@ -1422,34 +1482,18 @@ public sealed partial class SqliteCortexV2OperationalStore :
     }
 
     // Unknown/malformed lifecycle metadata is never a tiering permission.
-    internal static bool IsArchivedForPayloadTiering(string kind, string attributes)
+    internal static bool IsArchivedForPayloadTiering(string ns, string kind, string attributes)
     {
         try
         {
-            using var document = JsonDocument.Parse(attributes, new JsonDocumentOptions { MaxDepth = 16 });
-            if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                document.RootElement.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() !=
-                document.RootElement.EnumerateObject().Count()) return false;
-            if (kind == TaskKind)
-            {
-                var value = ParseTaskMetadata(attributes);
-                return value.Status == CortexTaskStatusV2.Archived && value.ArchivedAtUtc is { Offset: var offset } &&
-                    offset == TimeSpan.Zero && value.Dependencies is not null && value.Provenance is not null &&
-                    document.RootElement.EnumerateObject().All(p => p.Name is "status" or "assignee" or "claimedBy" or
-                        "dependencies" or "blockedReason" or "createdAtUtc" or "updatedAtUtc" or "completedAtUtc" or
-                        "archivedAtUtc" or "provenance" or "checkpoint" or "evidence" or "handoff" or "phaseId" or "checkpointSubject");
-            }
-            if (kind == KnowledgeKind)
-            {
-                var value = ParseKnowledgeMetadata(attributes);
-                return value.State == CortexKnowledgeStateV2.Archived && value.ArchivedAtUtc is { Offset: var offset } &&
-                    offset == TimeSpan.Zero && value.Provenance is not null &&
-                    document.RootElement.EnumerateObject().All(p => p.Name is "state" or "kind" or "tier" or "provenance" or
-                        "supersededByRecordId" or "createdAtUtc" or "updatedAtUtc" or "archivedAtUtc");
-            }
+            var lifecycle = ReadPayloadLifecycle(ns, kind, attributes);
+            return lifecycle.Archived && lifecycle.ArchivedAtUtc is { Offset: var offset } &&
+                offset == TimeSpan.Zero;
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException or CortexTaskWorkflowExceptionV2)
+        {
             return false;
         }
-        catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException) { return false; }
     }
 
     private static TaskMetadata ParseTaskMetadata(string value) =>
@@ -1595,7 +1639,8 @@ public sealed partial class SqliteCortexV2OperationalStore :
         string? Evidence,
         string? Handoff,
         string? PhaseId = null,
-        string? CheckpointSubject = null);
+        string? CheckpointSubject = null,
+        CortexTaskWorkflowV2? Workflow = null);
 
     private sealed record KnowledgeMetadata(
         CortexKnowledgeStateV2 State,
@@ -1605,7 +1650,9 @@ public sealed partial class SqliteCortexV2OperationalStore :
         string? SupersededByRecordId,
         DateTimeOffset CreatedAtUtc,
         DateTimeOffset UpdatedAtUtc,
-        DateTimeOffset? ArchivedAtUtc);
+        DateTimeOffset? ArchivedAtUtc,
+        CortexProgressBaselineV2? ProgressBaseline = null,
+        CortexRetainedJobEvidenceV2? RetainedJobEvidence = null);
 
     private sealed record StartupCandidate(
         CortexContextItemV2 Item,

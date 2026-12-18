@@ -206,8 +206,11 @@ public sealed partial class CortexV2Application
         }
     }
 
+    public ValueTask<CortexReadResultV2> ReadAsync(
+        CortexReadRequestV2 request, CancellationToken cancellationToken) => ReadAsync(request, null, cancellationToken);
+
     public async ValueTask<CortexReadResultV2> ReadAsync(
-        CortexReadRequestV2 request,
+        CortexReadRequestV2 request, ICortexRetainedProjectionVerifier? jobEvidenceBoundary,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -228,6 +231,7 @@ public sealed partial class CortexV2Application
             var result = await _store.ReadAsync(request, cancellationToken).ConfigureAwait(false);
             await RequirePersonalSnapshotAsync(profile, cancellationToken).ConfigureAwait(false);
             ValidateReadResult(request, result);
+            result = WithRetainedEvidenceReadback(request, result, jobEvidenceBoundary);
             var validated = CortexV2Policy.RequireBudget(result, request.MaxUtf8Bytes);
             _retrievalMetrics.Record(
                 CortexV2RetrievalOperation.Read,
@@ -244,8 +248,11 @@ public sealed partial class CortexV2Application
         }
     }
 
+    public ValueTask<CortexReadBatchResultV2> ReadBatchAsync(
+        CortexReadBatchRequestV2 request, CancellationToken cancellationToken) => ReadBatchAsync(request, null, cancellationToken);
+
     public async ValueTask<CortexReadBatchResultV2> ReadBatchAsync(
-        CortexReadBatchRequestV2 request,
+        CortexReadBatchRequestV2 request, ICortexRetainedProjectionVerifier? jobEvidenceBoundary,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -293,7 +300,8 @@ public sealed partial class CortexV2Application
                 var result = await _store.ReadAsync(single, cancellationToken).ConfigureAwait(false);
                 await RequirePersonalSnapshotAsync(profile, cancellationToken).ConfigureAwait(false);
                 ValidateReadResult(single, result);
-                items.Add(new(coordinate, result.Record!));
+                result = WithRetainedEvidenceReadback(single, result, jobEvidenceBoundary);
+                items.Add(new(coordinate, result.Record!, result.RetainedEvidence));
             }
             var namespaces = request.Records.Select(value => value.Namespace)
                 .Distinct(StringComparer.Ordinal)
@@ -319,11 +327,22 @@ public sealed partial class CortexV2Application
 
     public async ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
         CortexTaskCommandV2 command,
-        CancellationToken cancellationToken) => await ExecuteTaskAsync(command, null, cancellationToken).ConfigureAwait(false);
+        CancellationToken cancellationToken) => await ExecuteTaskAsync(command, null, null, cancellationToken).ConfigureAwait(false);
+
+    public ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
+        CortexTaskCommandV2 command, CortexInvocationSourceV2? invocationSource,
+        CancellationToken cancellationToken) => ExecuteTaskAsync(command, invocationSource, null, cancellationToken);
+
+    public ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
+        CortexTaskCommandV2 command, CortexInvocationSourceV2? invocationSource,
+        ICortexJobEvidenceBoundary? jobEvidenceBoundary, CancellationToken cancellationToken) =>
+        ExecuteTaskAsync(command, invocationSource, jobEvidenceBoundary, jobEvidenceBoundary,
+            jobEvidenceBoundary as ICortexLocalWriteAdmission, cancellationToken);
 
     public async ValueTask<CortexTaskResultV2> ExecuteTaskAsync(
         CortexTaskCommandV2 command, CortexInvocationSourceV2? invocationSource,
-        CancellationToken cancellationToken)
+        ICortexJobEvidenceBoundary? jobEvidenceBoundary, ICortexRetainedProjectionVerifier? verifier,
+        ICortexLocalWriteAdmission? admission, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
         command = command with
@@ -332,18 +351,66 @@ public sealed partial class CortexV2Application
         };
         CortexV2Policy.ValidateTask(command);
         invocationSource?.Validate();
-        if (command.Action is not (CortexTaskActionV2.List or CortexTaskActionV2.Get or CortexTaskActionV2.History))
+        if (!CortexProgressPolicyV2.IsReadAction(command.Action))
             RequireSemanticTask(command, invocationSource);
         var profile = await RequirePersonalAdmissionAsync([command.Namespace], cancellationToken).ConfigureAwait(false);
         var stamped = command with
         {
-            EffectiveProvenance = command.Action is
-                CortexTaskActionV2.List or CortexTaskActionV2.Get or CortexTaskActionV2.History
+            EffectiveProvenance = CortexProgressPolicyV2.IsReadAction(command.Action)
                 ? null
                 : Stamp(CortexProvenanceSourceV2.Agent, null, null, invocationSource)
         };
-        var result = await _store.ExecuteTaskAsync(stamped, cancellationToken).ConfigureAwait(false);
-        if (command.Action is CortexTaskActionV2.List or CortexTaskActionV2.Get or CortexTaskActionV2.History)
+        CortexTaskResultV2 result;
+        if (CortexJobEvidencePolicyV2.IsAction(command.Action))
+        {
+            if (jobEvidenceBoundary is null)
+                throw new CortexTaskWorkflowExceptionV2("workflow_job_evidence_boundary_unavailable", "An admitted per-invocation owner evidence boundary is required.");
+            if (_store is not ICortexJobEvidenceCopyStoreV2 copyStore)
+                throw new CortexTaskWorkflowExceptionV2("workflow_job_evidence_provider_unsupported", "This provider cannot retain owner job evidence.");
+            jobEvidenceBoundary.RequireCurrent(cancellationToken);
+            result = await copyStore.RetainJobEvidenceAsync(stamped, jobEvidenceBoundary, cancellationToken).ConfigureAwait(false);
+        }
+        else if (_store is ICortexRetainedEvidenceWorkflowStoreV2 workflowStore && command.Action == CortexTaskActionV2.Submit)
+            result = await workflowStore.SubmitWithRetainedCopiesAsync(stamped, verifier, admission, cancellationToken).ConfigureAwait(false);
+        else if (_store is ICortexRetainedEvidenceWorkflowStoreV2 reviewStore && command.Action == CortexTaskActionV2.ReviewAccept)
+            result = await reviewStore.ReviewAcceptWithRetainedCopiesAsync(stamped, verifier, admission, cancellationToken).ConfigureAwait(false);
+        else
+        {
+            if (command.Action == CortexTaskActionV2.Submit && command.Submission!.Evidence.Any(item =>
+                item.Source == CortexJobEvidencePolicyV2.RetainedCopySource || item.RetainedCopy is not null))
+                throw new CortexTaskWorkflowExceptionV2("workflow_retained_copy_provider_unsupported", "This provider cannot validate submitted retained copies.");
+            if (command.Action == CortexTaskActionV2.ReviewAccept)
+            {
+                var expected = command.ExpectedRevision!.Value;
+                var read = new CortexReadRequestV2(command.Namespace, CortexRecordTypeV2.Task, command.TaskId!, null);
+                var head = await _store.ReadAsync(read, cancellationToken).ConfigureAwait(false);
+                ValidateReadResult(read, head);
+                if (head.Revision < expected)
+                    result = new([command.Namespace], "stale-revision", null, [], null, null);
+                else
+                {
+                    // A retry targets its immutable expected revision, not a later
+                    // submission. Missing historical data never authorizes fallback.
+                    var observed = head;
+                    if (head.Revision > expected)
+                    {
+                        var exact = read with { Revision = expected };
+                        observed = await _store.ReadAsync(exact, cancellationToken).ConfigureAwait(false);
+                        ValidateReadResult(exact, observed);
+                    }
+                    if (observed.Record is not CortexTaskV2 target)
+                        throw new InvalidDataException("The provider returned no typed expected task for legacy review admission.");
+                    if (target.Workflow is { } workflow)
+                        CortexTaskWorkflowPolicyV2.ValidateStored(workflow, command.Namespace, command.TaskId);
+                    if (target.Workflow?.Submission?.Evidence.Any(item =>
+                        item.Source == CortexJobEvidencePolicyV2.RetainedCopySource || item.RetainedCopy is not null) == true)
+                        throw new CortexTaskWorkflowExceptionV2("workflow_retained_copy_provider_unsupported", "This provider cannot validate review of retained copies.");
+                    result = await _store.ExecuteTaskAsync(stamped, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            else result = await _store.ExecuteTaskAsync(stamped, cancellationToken).ConfigureAwait(false);
+        }
+        if (CortexProgressPolicyV2.IsReadAction(command.Action))
             await RequirePersonalSnapshotAsync(profile, cancellationToken).ConfigureAwait(false);
         CortexV2Policy.RequireEffectiveNamespaces(result.EffectiveNamespaces, [command.Namespace]);
         RequireTaskResult(result, command);
@@ -354,8 +421,13 @@ public sealed partial class CortexV2Application
         CortexKnowledgeCommandV2 command,
         CancellationToken cancellationToken) => await ExecuteKnowledgeAsync(command, null, cancellationToken).ConfigureAwait(false);
 
+    public ValueTask<CortexKnowledgeResultV2> ExecuteKnowledgeAsync(
+        CortexKnowledgeCommandV2 command, CortexInvocationSourceV2? invocationSource,
+        CancellationToken cancellationToken) => ExecuteKnowledgeAsync(command, invocationSource, null, null, cancellationToken);
+
     public async ValueTask<CortexKnowledgeResultV2> ExecuteKnowledgeAsync(
         CortexKnowledgeCommandV2 command, CortexInvocationSourceV2? invocationSource,
+        ICortexRetainedProjectionVerifier? verifier, ICortexLocalWriteAdmission? admission,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -374,10 +446,21 @@ public sealed partial class CortexV2Application
                 ? null
                 : Stamp(command.Provenance, invocationSource)
         };
-        var result = await _store.ExecuteKnowledgeAsync(stamped, cancellationToken).ConfigureAwait(false);
+        CortexKnowledgeResultV2 result;
+        if (command.Action == CortexKnowledgeActionV2.ReleaseJobEvidence)
+        {
+            if (verifier is null || admission is null)
+                throw new CortexTaskWorkflowExceptionV2("workflow_retained_validation_unavailable", "Evidence release requires a pure verifier and current local write admission.");
+            if (_store is not ICortexRetainedEvidenceWorkflowStoreV2 evidenceStore)
+                throw new CortexTaskWorkflowExceptionV2("workflow_retained_copy_provider_unsupported", "This provider cannot release retained evidence relevance.");
+            admission.RequireWriteCurrent(command.Namespace, "cortex_knowledge", cancellationToken);
+            result = await evidenceStore.ReleaseJobEvidenceAsync(stamped, verifier, admission, cancellationToken).ConfigureAwait(false);
+        }
+        else result = await _store.ExecuteKnowledgeAsync(stamped, cancellationToken).ConfigureAwait(false);
         if (command.Action is CortexKnowledgeActionV2.Read or CortexKnowledgeActionV2.Analyze)
             await RequirePersonalSnapshotAsync(profile, cancellationToken).ConfigureAwait(false);
         CortexV2Policy.RequireEffectiveNamespaces(result.EffectiveNamespaces, [command.Namespace]);
+        CortexJobEvidencePolicyV2.ValidateReleaseResult(result, command);
         if (result.Record is { } receipt)
         {
             if (!string.Equals(receipt.Namespace, command.Namespace, StringComparison.Ordinal) ||
@@ -398,8 +481,24 @@ public sealed partial class CortexV2Application
         return CortexV2Policy.RequireBudget(result, command.MaxUtf8Bytes);
     }
 
+    private CortexReadResultV2 WithRetainedEvidenceReadback(
+        CortexReadRequestV2 request, CortexReadResultV2 result, ICortexRetainedProjectionVerifier? boundary)
+    {
+        // Latest reads retain ordinary exact-record behavior. A copy ACK needs
+        // the caller's explicit positive revision and performs no live owner call.
+        if (request.Revision is not null && result.Record is CortexKnowledgeV2 { RetainedJobEvidence: not null } knowledge)
+        {
+            var ack = CortexJobEvidencePolicyV2.VerifyReadback(knowledge, boundary, _timeProvider.GetUtcNow().ToUniversalTime());
+            CortexJobEvidencePolicyV2.ValidateAck(ack, request.Namespace);
+            return result with { RetainedEvidence = ack };
+        }
+        return result;
+    }
+
     private static void ValidateReadResult(CortexReadRequestV2 request, CortexReadResultV2 result)
     {
+        if (result.RetainedEvidence is not null)
+            throw new InvalidDataException("Only Core may attach a pure retained-copy readback ACK.");
         CortexV2Policy.RequireEffectiveNamespaces(result.EffectiveNamespaces, [request.Namespace]);
         if (result.RecordType != request.RecordType ||
             !string.Equals(result.RecordId, request.RecordId, StringComparison.Ordinal) ||
@@ -421,6 +520,17 @@ public sealed partial class CortexV2Application
         };
         if (!recordCoordinatesMatch)
             throw new InvalidDataException("The provider returned a missing, mismatched, or untyped exact record.");
+        if (result.Record is CortexKnowledgeV2 { ProgressBaseline: { } baseline } progressKnowledge)
+        {
+            if (progressKnowledge.Revision != 1 || progressKnowledge.State != CortexKnowledgeStateV2.Active ||
+                progressKnowledge.ArchivedAtUtc is not null || progressKnowledge.SupersededByRecordId is not null)
+                throw new InvalidDataException("An immutable progress marker changed revision or lifecycle.");
+            if (progressKnowledge.RetainedJobEvidence is not null)
+                throw new InvalidDataException("A knowledge record cannot hold both immutable host roles.");
+            CortexProgressPolicyV2.ValidateStored(baseline, progressKnowledge.Namespace);
+        }
+        if (result.Record is CortexKnowledgeV2 { RetainedJobEvidence: not null } evidenceKnowledge)
+            CortexJobEvidencePolicyV2.ValidateStoredKnowledge(evidenceKnowledge);
     }
 
     public async ValueTask<CortexFinishResultV2> FinishAsync(
@@ -516,6 +626,20 @@ public sealed partial class CortexV2Application
         var fields = new List<string?> { command.Namespace, command.TaskId, command.IdempotencyKey, command.Title, command.Content,
             command.Assignee, command.ClaimedBy, command.Reason, command.DependencyId, command.PhaseId, command.CheckpointSubject, source?.Label };
         if (command.Dependencies is not null) fields.AddRange(command.Dependencies);
+        // Screen all new passive workflow/evidence text before provider initialization.
+        if (CortexTaskWorkflowPolicyV2.HasWorkflowInput(command))
+            fields.Add(JsonSerializer.Serialize(new { command.Workflow, command.ParticipantTaskId, command.AttemptId,
+                command.Submission, command.Review, command.BeforeTaskId, command.AfterSiblingTaskId, command.Selection }, CortexV2Json.Options));
+        if (CortexProgressPolicyV2.HasProgressInput(command))
+        {
+            fields.Add(command.Checkpoint?.Label);
+            fields.Add(command.Checkpoint?.Note);
+        }
+        if (CortexJobEvidencePolicyV2.HasInput(command))
+        {
+            fields.Add(command.EvidenceId);
+            fields.Add(JsonSerializer.Serialize(command.JobEvidenceSelector, CortexV2Json.Options));
+        }
         Pegasus.Cortex.Core.Retention.CortexRetentionContentPolicy.RequireSemanticAccepted(fields.ToArray());
     }
 
@@ -570,6 +694,28 @@ public sealed partial class CortexV2Application
         CortexTaskResultV2 result,
         CortexTaskCommandV2 command)
     {
+        CortexJobEvidencePolicyV2.ValidateResult(result, command);
+        if (CortexJobEvidencePolicyV2.IsAction(command.Action)) return;
+        if (result.Rejection is { } rejection)
+        {
+            // Only an explicit provider no-append outcome may carry this marker.
+            // Exception handling must never infer that a mutation did not apply.
+            if (command.Action != CortexTaskActionV2.Claim || command.ExpectedRevision is null or < 1 ||
+                result.Disposition != "rejected" || result.Task is not null || result.Items is not { Count: 0 } ||
+                result.History is not null || result.NextCursor is not null ||
+                result.ProgressBaseline is not null || result.Progress is not null || rejection.Request is not null ||
+                rejection.Code is not ("workflow_dependency_unaccepted" or "workflow_participant_unsettled"))
+                throw new InvalidDataException("A task rejection must describe an explicit managed claim eligibility decision without an append.");
+            CortexV2Policy.RequireNamespace(command.Namespace);
+            CortexV2Policy.RequireIdentifier(command.TaskId, nameof(command.TaskId));
+            CortexV2Policy.RequireIdentifier(command.IdempotencyKey, nameof(command.IdempotencyKey));
+            CortexV2Policy.RequireIdentifier(command.ParticipantTaskId, nameof(command.ParticipantTaskId));
+            CortexV2Policy.RequireIdentifier(command.ClaimedBy, nameof(command.ClaimedBy));
+            CortexV2Policy.RequireIdentifier(command.AttemptId, nameof(command.AttemptId));
+            return;
+        }
+        CortexProgressPolicyV2.ValidateResult(result, command);
+        if (CortexProgressPolicyV2.IsAction(command.Action)) return;
         static void RequireSummary(CortexTaskSummaryV2 value)
         {
             CortexV2Policy.RequireText(
@@ -593,10 +739,30 @@ public sealed partial class CortexV2Application
         {
             throw new InvalidDataException("The task receipt did not match the requested task coordinates.");
         }
+        if (command.Action == CortexTaskActionV2.ClaimNext)
+        {
+            var committed = result.Disposition is "appended" or "idempotent";
+            if (!committed && result.Disposition is not ("no-eligible-work" or "stale-revision" or "conflict") ||
+                committed != (result.Task is not null) || result.Items.Count != 0 ||
+                result.History is not null || result.NextCursor is not null)
+                throw new InvalidDataException("The claimNext result did not describe one claim or an explicit no-write outcome.");
+            if (result.Task is { } selected)
+            {
+                var scope = command.Selection!;
+                CortexV2Policy.RequireIdentifier(selected.TaskId, nameof(selected.TaskId));
+                if (selected.Revision < 2 || selected.Status != CortexTaskStatusV2.Claimed ||
+                    selected.ClaimedBy != command.ClaimedBy || selected.Workflow is not { } workflow ||
+                    workflow.Kind != CortexTaskWorkflowKindV2.Task || workflow.State != CortexTaskWorkflowStateV2.Active ||
+                    workflow.ProjectId != scope.ProjectId || workflow.PlanTaskId != scope.Plan.RecordId ||
+                    workflow.ParticipantTaskId != command.ParticipantTaskId || workflow.AttemptId != command.AttemptId)
+                    throw new InvalidDataException("The selected claim escaped its exact project, plan, participant or attempt.");
+            }
+        }
         if (result.Task is not null)
             RequireSummary(result.Task);
         else if (command.Action is not (CortexTaskActionV2.List or CortexTaskActionV2.History) &&
-            !IsNoCommitDisposition(result.Disposition))
+            !IsNoCommitDisposition(result.Disposition) &&
+            !(command.Action == CortexTaskActionV2.ClaimNext && result.Disposition == "no-eligible-work"))
         {
             throw new InvalidDataException("A successful task action omitted its compact receipt.");
         }
@@ -618,6 +784,13 @@ internal static class CortexV2Policy
 
     public static void ValidateTask(CortexTaskCommandV2 command)
     {
+        CortexJobEvidencePolicyV2.Validate(command);
+        if (!CortexJobEvidencePolicyV2.IsAction(command.Action))
+        {
+            CortexProgressPolicyV2.Validate(command);
+            if (!CortexProgressPolicyV2.IsAction(command.Action))
+                CortexTaskWorkflowPolicyV2.Validate(command);
+        }
         RequireNamespace(command.Namespace);
         RequireEnum(command.Action, nameof(command.Action));
         RequirePage(command.Limit);
@@ -639,13 +812,14 @@ internal static class CortexV2Policy
         if (command.Dependencies is not null)
             RequireIdentifiers(command.Dependencies, CortexV2Limits.MaximumDependencies, nameof(command.Dependencies));
 
-        var needsId = command.Action is not CortexTaskActionV2.List;
+        var needsId = command.Action is not (CortexTaskActionV2.List or CortexTaskActionV2.ClaimNext or
+            CortexTaskActionV2.CaptureCheckpoint or CortexTaskActionV2.ProgressSince);
         if (needsId && command.TaskId is null)
             throw new ArgumentException("The task action requires taskId.", nameof(command));
-        var writes = command.Action is not (CortexTaskActionV2.List or CortexTaskActionV2.Get or CortexTaskActionV2.History);
+        var writes = !CortexProgressPolicyV2.IsReadAction(command.Action);
         if (writes && command.IdempotencyKey is null)
             throw new ArgumentException("A task write requires idempotencyKey.", nameof(command));
-        var mutates = writes && command.Action is not CortexTaskActionV2.Create;
+        var mutates = writes && command.Action is not (CortexTaskActionV2.Create or CortexTaskActionV2.ClaimNext or CortexTaskActionV2.CaptureCheckpoint);
         if (mutates && command.ExpectedRevision is null or < 1)
             throw new ArgumentException("A task mutation requires expectedRevision.", nameof(command));
         if (command.Action == CortexTaskActionV2.Create && (command.Title is null || command.Content is null))
@@ -669,6 +843,7 @@ internal static class CortexV2Policy
 
     public static void ValidateKnowledge(CortexKnowledgeCommandV2 command)
     {
+        CortexJobEvidencePolicyV2.ValidateReleaseCommand(command);
         RequireNamespace(command.Namespace);
         RequireEnum(command.Action, nameof(command.Action));
         if (command.Action == CortexKnowledgeActionV2.Analyze)

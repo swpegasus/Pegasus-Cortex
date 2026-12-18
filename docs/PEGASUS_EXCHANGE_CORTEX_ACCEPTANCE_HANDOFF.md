@@ -1,5 +1,10 @@
 # Pegasus Exchange Cortex acceptance handoff
 
+> Historical record: this handoff describes an earlier direct STDIO connector
+> and offline workflow. Do not use its commands for the current product. Use
+> [the shared MCP guide](CORTEX_SHARED_MCP.md) and the current Exchange
+> project's own instructions for setup and acceptance.
+
 Last updated: 2026-08-13
 
 ## Purpose and authority boundary
@@ -11,7 +16,7 @@ proves one exact offline-to-central knowledge round trip.
 
 This document is not authority to change Pegasus Exchange source or product
 behavior. Before running it, the receiving agent must read the current user
-request and the applicable `C:\CodexProjects` and Pegasus Exchange instruction,
+request and the applicable workspace and Pegasus Exchange instruction,
 recovery, source, and working-tree evidence. Preserve unrelated work. Stop if
 those instructions prohibit project binding or local Cortex writes.
 
@@ -45,7 +50,7 @@ Do not start the acceptance until all of these are true:
 
    The route must have no profile, project root, state-root, private runtime,
    DLL entry point, service, or network address.
-4. `C:\CodexProjects\Pegasus Exchange` is the canonical project root, is an
+4. The selected Pegasus Exchange checkout is the canonical project root, is an
    ordinary directory, and contains the expected Exchange source. Do not move,
    replace, initialize, or clean that project as part of this acceptance.
 5. The direct executable and the freshly attached MCP route report the same
@@ -58,7 +63,7 @@ Use this read-only direct preflight:
 ```powershell
 $ErrorActionPreference = 'Stop'
 $CortexExe = 'C:\Program Files\Pegasus\Cortex\PegasusCortex.exe'
-$ProjectRoot = 'C:\CodexProjects\Pegasus Exchange'
+$ProjectRoot = 'C:\src\Pegasus-Exchange' # Replace with the actual checkout.
 $TaskId = [string]$env:CODEX_THREAD_ID
 if ([string]::IsNullOrWhiteSpace($TaskId)) {
     throw 'The fresh Codex task did not expose CODEX_THREAD_ID; do not substitute another identity.'
@@ -93,13 +98,13 @@ The acceptance binding is:
 
 | Field | Required value |
 | --- | --- |
-| Project root | `C:\CodexProjects\Pegasus Exchange` |
+| Project root | The selected Exchange checkout |
 | Task ID | Exact stable opaque Codex thread/task ID for this fresh task |
 | Project ID | `pegasus-exchange` |
 | Write namespace | `project.pegasus-exchange` |
 | Ordered read namespaces | `project.pegasus-exchange`, then `shared.programming` |
 
-First inspect `C:\CodexProjects\Pegasus Exchange\.cortex\project.json` as
+First inspect `.cortex\project.json` in the selected Exchange checkout as
 shared namespace metadata only. Task-mutable manifests, frames, receipts, and
 `HOT.json` live in a derived scope below `.cortex\offline\scopes`; do not derive
 or edit that path yourself.
@@ -170,7 +175,7 @@ Using `apply_patch`, create this task-owned temporary file without overwriting
 an existing file:
 
 ```text
-C:\CodexProjects\Pegasus Exchange\artifacts\validation\cortex-acceptance\exchange-cortex-acceptance.md
+<Exchange checkout>\artifacts\validation\cortex-acceptance\exchange-cortex-acceptance.md
 ```
 
 Its exact strict UTF-8 contents should be:
@@ -206,7 +211,7 @@ central readback succeeds.
 Use these exact values:
 
 ```powershell
-$ContentFile = 'C:\CodexProjects\Pegasus Exchange\artifacts\validation\cortex-acceptance\exchange-cortex-acceptance.md'
+$ContentFile = Join-Path $ProjectRoot 'artifacts\validation\cortex-acceptance\exchange-cortex-acceptance.md'
 $DatabasePath = Join-Path $env:LOCALAPPDATA 'Pegasus\Cortex\data\cortex-v2.db'
 
 $BeforeDatabase = Get-Item -LiteralPath $DatabasePath
