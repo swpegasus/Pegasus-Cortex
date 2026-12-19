@@ -69,13 +69,15 @@ public sealed record CortexProductCatalogV1(
             ["setup"] = "installer"
         };
 
+    public const string LegacyPaoRelativePath = "bin/pao.exe";
+
     public static readonly IReadOnlyDictionary<string, string> StableRolePaths =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["mcp"] = "bin/semantics/PegasusCortex.exe",
             ["host"] = "bin/host/PegasusCortex.Host.exe",
             ["service"] = "bin/service/PegasusCortex.ExecutionService.exe",
-            ["pao"] = "bin/pao.exe",
+            ["pao"] = "pao.exe",
             ["process-host"] = "bin/host/Pegasus.AgentOps.ProcessHost.exe",
             ["ui-host"] = "bin/ui/Pegasus.AgentOps.UiHost.exe",
             ["launcher"] = "PegasusCortex.exe",
@@ -252,8 +254,9 @@ public sealed record CortexProductCatalogV1(
         {
             return true;
         }
-        // Old signed catalogs can still identify the existing maintenance image.
-        if (role.Role == "setup" && role.RelativePath == "installer/PegasusCortex.Setup.exe")
+        // Existing signed packages keep their exact Setup and PAO paths.
+        if (role.Role == "setup" && role.RelativePath == "installer/PegasusCortex.Setup.exe" ||
+            role.Role == "pao" && role.RelativePath == LegacyPaoRelativePath)
             return true;
         if (!allowLegacyVersionedRolePaths)
             return false;
@@ -263,7 +266,6 @@ public sealed record CortexProductCatalogV1(
             "mcp" => $"versions/semantics/{role.ComponentVersion}/PegasusCortex.exe",
             "host" => $"versions/execution/{role.ComponentVersion}/host/PegasusCortex.Host.exe",
             "service" => $"versions/execution/{role.ComponentVersion}/service/PegasusCortex.ExecutionService.exe",
-            "pao" => "bin/pao.exe",
             "process-host" => $"versions/execution/{role.ComponentVersion}/host/Pegasus.AgentOps.ProcessHost.exe",
             "ui-host" => $"versions/execution/{role.ComponentVersion}/ui/Pegasus.AgentOps.UiHost.exe",
             "launcher" => "PegasusCortex.exe",

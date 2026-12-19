@@ -26,6 +26,11 @@ feed, an installed Cortex instance, or access to a live Cortex service.
    endpoint through [MCP setup](CORTEX_SHARED_MCP.md), then verify a real client
    connection separately from a saved setting.
 
+Clean packages built from current source place `PegasusCortex.exe`,
+`PegasusCortex.Setup.exe`, and `pao.exe` directly in the Cortex program folder.
+Use a clean installation for this layout. Existing releases can keep the
+`bin\pao.exe` path declared by their catalogs.
+
 The coordinator EXE is not a self-contained archive of the payload. Published
 application roles include their .NET runtime. An end user does not need the .NET
 SDK, a source checkout, global AutoIt, NSIS or release signing private keys.

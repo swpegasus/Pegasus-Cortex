@@ -101,10 +101,10 @@ public static class CortexWindowsProductRegistration
 
         var serviceExecutable = ResolveRole(layout, catalog, "service");
         var userSessionExecutable = ResolveUserSessionExecutable(layout, catalog);
-        var paoExecutable = ResolveRole(layout, catalog, "pao");
-        if (!string.Equals(Path.GetDirectoryName(paoExecutable), layout.BinDirectory, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The stable PAO client is outside the product bin directory.");
+        _ = ResolveRole(layout, catalog, "pao");
+        var paoDirectory = ResolvePaoDirectory(layout, catalog);
         var previousRegistration = ReadPreviousRegistration(layout);
+        RequireSamePaoDirectory(paoDirectory, previousRegistration?.PathEntry);
 
         string? originalPath = null;
         string? originalRun = null;
@@ -126,10 +126,10 @@ public static class CortexWindowsProductRegistration
                 var entries = originalPath.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 if (!entries.Any(entry => string.Equals(
                         Path.TrimEndingDirectorySeparator(entry.Trim('"')),
-                        Path.TrimEndingDirectorySeparator(layout.BinDirectory),
+                        Path.TrimEndingDirectorySeparator(paoDirectory),
                         StringComparison.OrdinalIgnoreCase)))
                 {
-                    entries.Add(layout.BinDirectory);
+                    entries.Add(paoDirectory);
                     environment.SetValue("Path", string.Join(';', entries), RegistryValueKind.ExpandString);
                     pathChanged = true;
                 }
@@ -154,7 +154,7 @@ public static class CortexWindowsProductRegistration
             var ownership = CarryForwardOwnership(previousRegistration, pathChanged, runChanged, originalRun);
             var receipt = new CortexWindowsRegistrationReceiptV1(
                 ReceiptContract, 1, catalog.ReleaseVersion, CortexProductIdentity.ServiceName, serviceExecutable,
-                previousRegistration?.ServiceCreated == true, layout.BinDirectory, ownership.PathEntryAdded,
+                previousRegistration?.ServiceCreated == true, paoDirectory, ownership.PathEntryAdded,
                 RunValueName, userSessionExecutable, ownership.RunValueCreated, ownership.RunValueChanged,
                 ownership.PreviousRunValue, layout.DataRoot);
             Directory.CreateDirectory(layout.InstallStateDirectory);
@@ -314,6 +314,7 @@ public static class CortexWindowsProductRegistration
 
         var serviceExecutable = ResolveRole(layout, catalog, "service");
         var userSessionExecutable = ResolveUserSessionExecutable(layout, catalog);
+        var paoDirectory = ResolvePaoDirectory(layout, catalog);
         var registrationPath = Path.Combine(layout.InstallStateDirectory, "registration.v1.json");
         CortexWindowsRegistrationReceiptV1? registration = null;
         if (File.Exists(registrationPath))
@@ -324,7 +325,7 @@ public static class CortexWindowsProductRegistration
             if (registration.Contract != ReceiptContract || registration.Version != 1 ||
                 (registration.DataRoot is not null &&
                  !string.Equals(registration.DataRoot, layout.DataRoot, StringComparison.OrdinalIgnoreCase)) ||
-                !string.Equals(registration.PathEntry, layout.BinDirectory, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(registration.PathEntry, paoDirectory, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(registration.RunExecutable, userSessionExecutable, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(registration.ServiceExecutable, serviceExecutable, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The Cortex registration receipt does not match this product layout.");
@@ -342,7 +343,7 @@ public static class CortexWindowsProductRegistration
             var entries = current.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             var index = entries.FindIndex(entry => string.Equals(
                 Path.TrimEndingDirectorySeparator(entry.Trim('"')),
-                Path.TrimEndingDirectorySeparator(layout.BinDirectory),
+                Path.TrimEndingDirectorySeparator(paoDirectory),
                 StringComparison.OrdinalIgnoreCase));
             if (index >= 0)
             {
@@ -385,7 +386,7 @@ public static class CortexWindowsProductRegistration
         return new CortexWindowsUnregistrationReceiptV1(
             UnregistrationReceiptContract, 1, layout.InstallRoot,
             CortexProductIdentity.ServiceName, serviceRemoved,
-            layout.BinDirectory, pathRemoved,
+            paoDirectory, pathRemoved,
             RunValueName, runChanged, StateRetained: true);
     }
 
@@ -404,6 +405,31 @@ public static class CortexWindowsProductRegistration
         if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new FileNotFoundException("A product role executable is absent or unsafe.", path);
         return path;
+    }
+
+    internal static string ResolvePaoDirectory(CortexProductLayout layout, CortexProductCatalogV1 catalog) =>
+        catalog.Roles.Single(role => role.Role == "pao").RelativePath switch
+        {
+            "pao.exe" => layout.InstallRoot,
+            CortexProductCatalogV1.LegacyPaoRelativePath => layout.BinDirectory,
+            _ => throw new InvalidDataException("The selected PAO path does not match a product layout.")
+        };
+
+    internal static void RequireCompatiblePaoLayout(CortexProductLayout layout, CortexProductCatalogV1 candidate)
+    {
+        var paoDirectory = ResolvePaoDirectory(layout, candidate);
+        if (File.Exists(layout.ActiveCatalogPath))
+        {
+            var active = CortexProductCatalogV1.ReadInstalledUpgradeSource(layout.ActiveCatalogPath);
+            RequireSamePaoDirectory(paoDirectory, ResolvePaoDirectory(layout, active));
+        }
+        RequireSamePaoDirectory(paoDirectory, ReadPreviousRegistration(layout)?.PathEntry);
+    }
+
+    private static void RequireSamePaoDirectory(string candidate, string? existing)
+    {
+        if (existing is not null && !string.Equals(candidate, existing, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The package has a different Cortex program layout. Install it into a clean program folder.");
     }
 
     internal static string ResolveUserSessionExecutable(
@@ -439,7 +465,8 @@ public static class CortexWindowsProductRegistration
             (value.DataRoot is not null &&
              !string.Equals(value.DataRoot, layout.DataRoot, StringComparison.OrdinalIgnoreCase)) ||
             value.ServiceName != CortexProductIdentity.ServiceName || value.RunValueName != RunValueName ||
-            !string.Equals(value.PathEntry, layout.BinDirectory, StringComparison.OrdinalIgnoreCase) ||
+            (!string.Equals(value.PathEntry, layout.BinDirectory, StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(value.PathEntry, layout.InstallRoot, StringComparison.OrdinalIgnoreCase)) ||
             !IsContained(layout.InstallRoot, value.ServiceExecutable) ||
             !IsContained(layout.InstallRoot, value.RunExecutable))
             throw new InvalidDataException("The previous Cortex registration receipt does not match this product layout.");

@@ -136,18 +136,19 @@ public static class CortexUserSessionStartup
         var expected=CortexProductCatalogV1.StableRolePaths["host"];
         var expectedService=CortexProductCatalogV1.StableRolePaths["service"];
         if(role.RelativePath!=expected||
-            pao.RelativePath!="bin/pao.exe"||
             service.RelativePath!=expectedService||
             registration.Contract!=CortexWindowsProductRegistration.ReceiptContract||registration.Version!=1||
             registration.ReleaseVersion!=catalog.ReleaseVersion||registration.RunValueName!="Pegasus Cortex")
             throw new InvalidDataException("The installed catalog and completed owner registration do not agree.");
         var executable=Path.Combine(root,expected.Replace('/',Path.DirectorySeparatorChar));
         var startupExecutable=Path.Combine(root,CortexProductCatalogV1.StableRolePaths["launcher"].Replace('/',Path.DirectorySeparatorChar));
-        var paoExecutable=Path.Combine(root,"bin","pao.exe");
+        var paoExecutable=Path.Combine(root,pao.RelativePath.Replace('/',Path.DirectorySeparatorChar));
+        var paoDirectory=Path.GetDirectoryName(paoExecutable)??throw new InvalidDataException("The installed PAO path lacks a program directory.");
         var serviceExecutable=Path.Combine(root,expectedService.Replace('/',Path.DirectorySeparatorChar));
         if(launcher.RelativePath!=CortexProductCatalogV1.StableRolePaths["launcher"]||
             !Equal(registration.RunExecutable,executable)||registration.ServiceName!=CortexProductIdentity.ServiceName||
-            !Equal(registration.ServiceExecutable,serviceExecutable))
+            !Equal(registration.ServiceExecutable,serviceExecutable)||
+            !Equal(registration.PathEntry,paoDirectory))
             throw new InvalidDataException("The registered startup executable does not match the installed host role.");
         using(var run=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",writable:false))
         {

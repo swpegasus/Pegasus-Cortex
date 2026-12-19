@@ -59,6 +59,43 @@ if (args is ["--data-parent-only"])
     return 0;
 }
 
+if (args is ["--pao-root-layout-only"])
+{
+    var owner = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+    var fixture = Directory.CreateTempSubdirectory("cortex-pao-layout-");
+    try
+    {
+        const string release = "2.2026.12.13.23.54.A";
+        var layout = CortexProductLayout.ForIsolatedRoots(Path.Combine(fixture.FullName, "program"),
+            Path.Combine(fixture.FullName, "data"), owner);
+        var roles = CortexProductCatalogV1.StableRolePaths.Select(pair => new CortexProductRoleV1(pair.Key,
+            pair.Key switch { "mcp" => "semantics", "launcher" => "launcher", "setup" => "installer", _ => "execution" },
+            release, pair.Value)).ToArray();
+        var clean = CortexProductCatalogV1.Create(release, 2, 2, 1, roles);
+        var legacy = (clean with
+        {
+            Roles = roles.Select(role => role.Role == "pao"
+                ? role with { RelativePath = CortexProductCatalogV1.LegacyPaoRelativePath } : role).ToArray()
+        }).Validate();
+
+        Require(CortexWindowsProductRegistration.ResolvePaoDirectory(layout, clean) == layout.InstallRoot,
+            "Clean PAO did not select the product root.");
+        Require(CortexWindowsProductRegistration.ResolvePaoDirectory(layout, legacy) == layout.BinDirectory,
+            "Existing PAO did not select the admitted legacy directory.");
+        CortexWindowsProductRegistration.RequireCompatiblePaoLayout(layout, clean);
+        Directory.CreateDirectory(layout.InstallStateDirectory);
+        File.WriteAllText(layout.ActiveCatalogPath, JsonSerializer.Serialize(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        CortexWindowsProductRegistration.RequireCompatiblePaoLayout(layout, legacy);
+        var refused = false;
+        try { CortexWindowsProductRegistration.RequireCompatiblePaoLayout(layout, clean); }
+        catch (InvalidDataException) { refused = true; }
+        Require(refused, "A clean package was allowed to replace an existing PAO path.");
+    }
+    finally { fixture.Delete(recursive: true); }
+    Console.WriteLine("PASS clean and existing PAO layout, including preflight refusal of an in-place path change.");
+    return 0;
+}
+
 var root = args is ["--execution-preparation-fixture"] or ["--execution-preparation-fixture", _]
     ? Path.Combine(Environment.CurrentDirectory, "build", "q-" + Guid.NewGuid().ToString("N"))
     : Path.Combine(Path.GetTempPath(), "pegasus-cortex-setup-tests", Guid.NewGuid().ToString("N"));

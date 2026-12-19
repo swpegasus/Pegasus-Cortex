@@ -266,7 +266,7 @@ Assert-True -Condition ($packagedGuidance.StartsWith("## Pegasus Cortex continui
 
 $requiredFiles = @(
     'PegasusCortex.exe',
-    'bin\pao.exe',
+    'pao.exe',
     'PegasusCortex.Setup.exe',
     'docs\STARTER_PROGRAMMING_TENETS.txt',
     'docs\PAO_WINDOWS_REGISTRY.md',
@@ -305,7 +305,7 @@ Assert-True -Condition ($packageReceipt.ok -and [int]$packageReceipt.files -eq @
 
 # Read-only discovery from the shipping PAO image; this never issues a certificate
 # operation or connects to a product host.
-$packagedPao = Join-Path $unified 'bin\pao.exe'
+$packagedPao = Join-Path $unified 'pao.exe'
 foreach ($action in @('certificate_issue_server', 'certificate_store_bind_server')) {
     $helpRun = Invoke-CortexBuildProcess -Executable $packagedPao `
         -Arguments @('help', $action) -WorkingDirectory $unified -TimeoutSeconds 30

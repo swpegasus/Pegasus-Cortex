@@ -32,7 +32,12 @@ if (-not $iconReceipt.ok -or $iconReceipt.icons -ne 11) { throw 'Frozen icon cou
 
 # Local discovery/help only: no installed host dispatch, semantic write, job,
 # service/tray launch, signing/trust mutation or database path override.
-$start=[Diagnostics.ProcessStartInfo]::new((Join-Path $root 'bin\pao.exe'))
+$catalog = Get-Content -Raw -LiteralPath (Join-Path $root "manifests\releases\$ReleaseVersion\product-catalog.v1.json") | ConvertFrom-Json
+$paoRoles = @($catalog.roles | Where-Object role -ceq 'pao')
+if ($paoRoles.Count -ne 1 -or $paoRoles[0].relativePath -cnotin @('pao.exe', 'bin/pao.exe')) {
+    throw 'The signed candidate does not identify one supported PAO executable.'
+}
+$start=[Diagnostics.ProcessStartInfo]::new((Join-Path $root $paoRoles[0].relativePath))
 $start.ArgumentList.Add('mcp');$start.UseShellExecute=$false;$start.CreateNoWindow=$true
 $start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
 $process=[Diagnostics.Process]::new();$process.StartInfo=$start

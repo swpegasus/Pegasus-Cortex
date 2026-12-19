@@ -267,6 +267,7 @@ if (args.Length >= 2 && string.Equals(args[0], "install-package", StringComparis
         setupReporter.Stage("preflight", "started");
         plan = CortexProductInstallPlanner.Create(package, layout);
         CortexWindowsProductRegistration.RequireExistingProductLocations(layout);
+        CortexWindowsProductRegistration.RequireCompatiblePaoLayout(layout, CortexProductCatalogV1.ReadExact(package.CatalogPath));
         // Reject an unowned legacy intermediate before stopping installed components.
         CortexProductStateProvisioner.ValidateLegacySemanticParent(layout, requireWritable: relocation is null);
         setupReporter.Stage("preflight", "complete", $"mode={plan.Mode}; required={plan.RequiredFreeBytes}; available={plan.AvailableFreeBytes}");

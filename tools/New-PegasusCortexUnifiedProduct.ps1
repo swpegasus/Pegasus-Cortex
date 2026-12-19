@@ -618,6 +618,13 @@ if ($ownerAdminReuse) {
     } | ForEach-Object Path)[0]
 }
 $setupExecutable = Join-Path $product $setupRelative
+$paoRelative = 'pao.exe'
+if ($ownerAdminReuse) {
+    $paoPaths = @($baselineBody.files | Where-Object { $_.path -cin 'pao.exe', 'bin/pao.exe' })
+    if ($paoPaths.Count -ne 1) { throw 'The maintenance baseline must identify exactly one PAO executable.' }
+    $paoRelative = $paoPaths[0].path
+}
+$paoExecutable = Join-Path $product $paoRelative
 $publishes = Join-Path $workRoot 'publishes'
 if(-not $FullEightCreateOnly){New-Item -ItemType Directory -Path $publishes -ErrorAction Stop | Out-Null}
 
@@ -670,7 +677,7 @@ if($FullEightCreateOnly){Merge-TreeExact -Source (Join-Path $publishes 'ui-host'
 else{Invoke-Publish -Project (Join-Path $root 'src\Pegasus.AgentOps.UiHost\Pegasus.AgentOps.UiHost.csproj') -Destination $ui -ExpectedFile 'Pegasus.AgentOps.UiHost.exe'}
 }
 Invoke-Publish -Project (Join-Path $root 'src\pao\pao.csproj') -Destination (Join-Path $publishes 'pao') -ExpectedFile 'pao.exe' -SingleFile
-Merge-OwnedFilesExact -Source (Join-Path $publishes 'pao') -Destination $bin -Names @('pao.exe', 'pao.pdb')
+Merge-OwnedFilesExact -Source (Join-Path $publishes 'pao') -Destination (Split-Path -Parent $paoExecutable) -Names @('pao.exe', 'pao.pdb')
 if(-not $ownerAdminReuse)
 {
 Invoke-Publish -Project (Join-Path $root 'src\PegasusCortex.Setup\PegasusCortex.Setup.csproj') -Destination (Join-Path $publishes 'setup') -ExpectedFile 'PegasusCortex.Setup.exe' -SingleFile
@@ -695,7 +702,7 @@ $requiredEntrypoints = @(
     (Join-Path $semantics 'PegasusCortex.exe'),
     (Join-Path $hostPayload 'PegasusCortex.Host.exe'),
     (Join-Path $service 'PegasusCortex.ExecutionService.exe'),
-    (Join-Path $bin 'pao.exe'),
+    $paoExecutable,
     (Join-Path $hostPayload 'Pegasus.AgentOps.ProcessHost.exe'),
     (Join-Path $ui 'Pegasus.AgentOps.UiHost.exe'),
     $setupExecutable)
@@ -707,7 +714,7 @@ foreach ($entrypoint in $requiredEntrypoints) {
 
 if($ownerAdminReuse)
 {
-    foreach($entrypoint in @((Join-Path $semantics 'PegasusCortex.exe'),(Join-Path $hostPayload 'PegasusCortex.Host.exe'),(Join-Path $service 'PegasusCortex.ExecutionService.exe'),(Join-Path $bin 'pao.exe')))
+    foreach($entrypoint in @((Join-Path $semantics 'PegasusCortex.exe'),(Join-Path $hostPayload 'PegasusCortex.Host.exe'),(Join-Path $service 'PegasusCortex.ExecutionService.exe'),$paoExecutable))
     {if((Get-CortexComponentVersion $entrypoint)-cne$releaseVersion){throw 'A freshly affected role does not carry the reviewed fresh candidate version.'}}
 }
 
@@ -798,7 +805,7 @@ $roles = @(
     [ordered]@{ role='mcp'; component='semantics'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\semantics\PegasusCortex.exe')); relativePath='bin/semantics/PegasusCortex.exe' },
     [ordered]@{ role='host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\host\PegasusCortex.Host.exe')); relativePath='bin/host/PegasusCortex.Host.exe' },
     [ordered]@{ role='service'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\service\PegasusCortex.ExecutionService.exe')); relativePath='bin/service/PegasusCortex.ExecutionService.exe' },
-    [ordered]@{ role='pao'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\pao.exe')); relativePath='bin/pao.exe' },
+    [ordered]@{ role='pao'; component='execution'; componentVersion=(Get-CortexComponentVersion $paoExecutable); relativePath=$paoRelative },
     [ordered]@{ role='process-host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\host\Pegasus.AgentOps.ProcessHost.exe')); relativePath='bin/host/Pegasus.AgentOps.ProcessHost.exe' },
     [ordered]@{ role='ui-host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\ui\Pegasus.AgentOps.UiHost.exe')); relativePath='bin/ui/Pegasus.AgentOps.UiHost.exe' },
     [ordered]@{ role='launcher'; component='launcher'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'PegasusCortex.exe')); relativePath='PegasusCortex.exe' },
