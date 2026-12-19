@@ -35,7 +35,7 @@ public static class CortexSignedProductPackageVerifier
     private const int TrustEBadDigest = unchecked((int)0x80096010);
 
     public static CortexVerifiedProductPackageV1 Verify(string packageRoot) =>
-        VerifyCore(packageRoot, installedServiceOnly: false);
+        VerifyCore(packageRoot);
 
     internal static CortexVerifiedInstalledServiceV1 VerifyInstalledService(CortexProductLayout layout)
     {
@@ -45,9 +45,10 @@ public static class CortexSignedProductPackageVerifier
         CortexProductStateProvisioner.RequireInstallReceiptBoundary(layout);
         // Admission of the privileged image must not enumerate the user's data,
         // inspect databases, or treat an installed tree as an unpacked package.
-        var admitted = VerifyCore(layout.InstallRoot, installedServiceOnly: true);
-        var signed = CortexProductCatalogV1.ReadExact(admitted.CatalogPath);
+        CortexUserSessionStartup.RequireOwnedFile(layout.DataRoot, layout.ActiveCatalogPath, 4 * 1024 * 1024);
         var selected = CortexProductCatalogV1.ReadExact(layout.ActiveCatalogPath);
+        var admitted = VerifyCore(layout.InstallRoot, selected.ReleaseVersion);
+        var signed = CortexProductCatalogV1.ReadExact(admitted.CatalogPath);
         if (selected.ReleaseVersion != signed.ReleaseVersion ||
             selected.Roles.Single(role => role.Role == "service") !=
                 signed.Roles.Single(role => role.Role == "service"))
@@ -55,8 +56,9 @@ public static class CortexSignedProductPackageVerifier
         return new(signed, CortexWindowsProductRegistration.ResolveRole(layout, signed, "service"));
     }
 
-    private static CortexVerifiedProductPackageV1 VerifyCore(string packageRoot, bool installedServiceOnly)
+    private static CortexVerifiedProductPackageV1 VerifyCore(string packageRoot, string? installedRelease = null)
     {
+        var installedServiceOnly = installedRelease is not null;
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Signed Cortex package admission requires Windows.");
         var root = RequireOrdinaryRoot(packageRoot);
@@ -66,8 +68,9 @@ public static class CortexSignedProductPackageVerifier
             RejectPrivateKeyShapedContent(root);
         }
 
-        var manifestPath = RequireOrdinaryFile(root, "package-manifest.json");
-        var signaturePath = RequireOrdinaryFile(root, "package-manifest.p7s");
+        var metadataPrefix = PackageMetadataPrefix(installedRelease);
+        var manifestPath = RequireOrdinaryFile(root, metadataPrefix + "package-manifest.json");
+        var signaturePath = RequireOrdinaryFile(root, metadataPrefix + "package-manifest.p7s");
         var trustManifestPath = RequireOrdinaryFile(root, "trust/trust-bundle.json");
         if (installedServiceOnly)
             foreach (var path in new[] { manifestPath, signaturePath, trustManifestPath })
@@ -106,6 +109,8 @@ public static class CortexSignedProductPackageVerifier
             var releaseVersion = RequiredString(manifest, "releaseVersion");
             if (!CortexProductIdentity.IsReleaseVersion(releaseVersion))
                 throw new InvalidDataException("The signed product release version is invalid.");
+            if (installedRelease is not null && releaseVersion != installedRelease)
+                throw new InvalidDataException("The installed service manifest differs from the active release.");
             var signing = RequiredProperty(manifest, "signing", JsonValueKind.Object);
             RequireString(signing, "schema", SignatureSchema);
             RequireString(signing, "channel", CortexProductIdentity.Channel);
@@ -134,6 +139,14 @@ public static class CortexSignedProductPackageVerifier
                 CortexProductIdentity.ProdAlphaRootThumbprint,
                 files);
         }
+    }
+
+    internal static string PackageMetadataPrefix(string? installedRelease)
+    {
+        if (installedRelease is null) return "";
+        if (!CortexProductIdentity.IsReleaseVersion(installedRelease))
+            throw new InvalidDataException("The active Cortex release version is invalid.");
+        return $"manifests/releases/{installedRelease}/";
     }
 
     private static Dictionary<string, CortexVerifiedPackageFileV1> ReadInventory(JsonElement entries)

@@ -44,6 +44,18 @@ if (args is ["--execution-preparation-policy-only", var executionEvidence])
 if (args is ["--data-parent-only"])
 {
     DataRootRelocationTests.VerifyDataParentBoundary();
+    if (CortexSignedProductPackageVerifier.PackageMetadataPrefix(null) != "")
+        throw new InvalidOperationException("The release archive must read its root manifest.");
+    if (CortexSignedProductPackageVerifier.PackageMetadataPrefix("2.2026.12.13.23.54.A") !=
+        "manifests/releases/2.2026.12.13.23.54.A/")
+        throw new InvalidOperationException("The installed service must read the active release manifest.");
+    try
+    {
+        _ = CortexSignedProductPackageVerifier.PackageMetadataPrefix("../other");
+        throw new InvalidOperationException("An unsafe release-directory selector was accepted.");
+    }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS archive and installed service metadata selection.");
     return 0;
 }
 

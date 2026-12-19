@@ -257,8 +257,10 @@ internal static class UserSessionStartupTests
         public bool ReadinessFailure{get;init;}
         public List<string> Events{get;}=[];
         public int? FindExisting(CortexStartupHost host){Require(host==Host,"Changed fixed target.");Events.Add("find");return Existing;}
-        public int Launch(CortexStartupHost host,bool linked,bool dashboard)
+        public int Launch(CortexStartupHost host,bool linked,bool dashboard,
+            string? completionPackageRoot = null, string? codexHome = null)
         {
+            Require(completionPackageRoot is null && codexHome is null, "Unexpected setup completion request.");
             Require(host==Host,"Changed fixed target.");Events.Add("launch-"+(dashboard?"dashboard":"host")+"-"+(linked?"linked":"current"));
             return dashboard?102:101;
         }

@@ -88,7 +88,19 @@ internal static class CortexDashboardDisplayTests
             var time = new DateTime(2026, 11, 21, 8, 0, 0, DateTimeKind.Utc);
             notifications.Display(new(time, true, "Running", 42, null, true, null,
                 [new(time, "Application", "Warning", "PegasusCortex.ExecutionService", 1, "Synthetic warning", "Synthetic event message — unchanged")], false, null));
+            notifications.Size = new Size(610, 420);
+            _ = notifications.Handle;
+            notifications.PerformLayout();
+            var tabs = Descendants(notifications).OfType<TabControl>().Single();
+            _ = tabs.Handle;
+            tabs.PerformLayout();
             var eventGrid = Descendants(notifications).OfType<DataGridView>().Single();
+            Check(tabs.SelectedTab?.Text == "Event list" &&
+                eventGrid.Height >= eventGrid.ColumnHeadersHeight + eventGrid.RowTemplate.Height,
+                $"The compact service page clips its event rows: grid={eventGrid.Size}, tab={tabs.Size}, selected={tabs.SelectedTab?.Text}, header={eventGrid.ColumnHeadersHeight}, row={eventGrid.RowTemplate.Height}.");
+            tabs.SelectedIndex = 1;
+            Check(Descendants(tabs.SelectedTab!).OfType<TextBox>().Single().Text.Contains("Synthetic event message", StringComparison.Ordinal),
+                "the compact service page loses the selected event details");
             Check(eventGrid.Columns[0].HeaderText == "Time (Windows local)" && eventGrid.Rows[0].Cells[0].Value?.ToString() == CortexDisplayFormat.Timestamp(time).Text &&
                 eventGrid.Rows[0].Cells[0].ToolTipText.Contains(CortexDisplayFormat.Timestamp(time).Exact, StringComparison.Ordinal), "Service timestamps or exact stored UTC details are missing");
             if (imageOutputDirectory is not null)
@@ -105,7 +117,7 @@ internal static class CortexDashboardDisplayTests
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL dashboard display: " + error); return 1; }
         finally { CortexTheme.SetAppearance(previous); }
-        Console.WriteLine("PASS dashboard display: compact/exact units, local DST/offset times, weighted operation totals without dimension double counting, five-column disabled Partial, retained/missing/pruned submission and JID/selection/disposal guards (injected fixtures)");
+        Console.WriteLine("PASS dashboard display: compact/exact units, local DST/offset times, weighted operation totals without dimension double counting, five-column disabled Partial, retained/missing/pruned submission JID/selection/disposal guards and compact service event layout (injected fixtures)");
         return 0;
     }
 

@@ -23,7 +23,7 @@ internal static class CortexOptionalMaintenanceDefaults
         if (layout.IsIsolatedFixture) Directory.CreateDirectory(directory);
         else
         {
-            CortexPrivilegedCodePath.RequireProtectedAncestors(layout.DataRoot);
+            CortexProductStateProvisioner.RequireServiceDataBoundary(layout);
             using var privilege = CortexProductStateProvisioner.BeginSystemOwnedCreation();
             var security = new DirectorySecurity();
             security.SetOwner(new SecurityIdentifier("S-1-5-18"));

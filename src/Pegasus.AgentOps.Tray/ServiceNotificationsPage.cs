@@ -47,14 +47,13 @@ internal sealed class ServiceNotificationsPage : UserControl
     private readonly Button _manual = new() { Text = "Allow manual start", AutoSize = true };
     private readonly Button _automatic = new() { Text = "Start service with Windows", AutoSize = true };
     private readonly Button _disableStartup = new() { Text = "Disable service startup", AutoSize = true };
-    private readonly Label _actionStatus = new() { Dock = DockStyle.Top, Height = 28, Padding = new Padding(10, 3, 10, 3) };
-    private readonly Label _summary = new() { Dock = DockStyle.Top, Height = 96, Padding = new Padding(10) };
-    private readonly Label _eventStatus = new() { Dock = DockStyle.Top, Height = 32, Padding = new Padding(10, 5, 10, 5) };
+    private readonly Label _actionStatus = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 3, 10, 3) };
+    private readonly Label _summary = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 6, 10, 6) };
+    private readonly Label _eventStatus = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 4, 10, 4) };
     private readonly DataGridView _events = EventGrid();
     private readonly TextBox _details = new()
     {
-        Dock = DockStyle.Bottom,
-        Height = 120,
+        Dock = DockStyle.Fill,
         Multiline = true,
         ReadOnly = true,
         ScrollBars = ScrollBars.Vertical
@@ -94,20 +93,35 @@ internal sealed class ServiceNotificationsPage : UserControl
         var caveat = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = 58,
-            Padding = new Padding(10),
-            Text = "The administrator service is optional. Protected changes request Windows elevation. " +
-                "Startup settings do not start or stop it; Start never enables a disabled service. " +
-                "The page shows at most 100 Cortex-specific warnings/errors and never retains or ingests event messages."
+            AutoSize = true,
+            Padding = new Padding(10, 4, 10, 4),
+            Text = "Windows requests elevation for service changes. Startup settings take effect on the next Windows startup."
+        };
+        var eventViews = new TabControl { Dock = DockStyle.Fill };
+        var eventList = new TabPage("Event list");
+        var eventDetails = new TabPage("Selected event details");
+        eventList.Controls.Add(_events);
+        eventDetails.Controls.Add(_details);
+        eventViews.TabPages.AddRange([eventList, eventDetails]);
+        _events.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0) eventViews.SelectedTab = eventDetails;
         };
 
-        Controls.Add(_events);
-        Controls.Add(_details);
+        Controls.Add(eventViews);
         Controls.Add(caveat);
         Controls.Add(_eventStatus);
         Controls.Add(_actionStatus);
         Controls.Add(_summary);
         Controls.Add(bar);
+        void WrapStatus()
+        {
+            var width = Math.Max(1, ClientSize.Width);
+            foreach (var label in new[] { _summary, _actionStatus, _eventStatus, caveat })
+                label.MaximumSize = new Size(width, 0);
+        }
+        SizeChanged += (_, _) => WrapStatus();
+        WrapStatus();
 
         _refresh.Click += async (_, _) => await RefreshAsync();
         _start.Click += async (_, _) => await ControlAsync(CortexServiceControlAction.Start);
@@ -275,14 +289,19 @@ internal sealed class ServiceNotificationsPage : UserControl
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             AutoGenerateColumns = false
         };
-        var timeColumn = grid.Columns.Add("time", "Time (Windows local)");
-        grid.Columns[timeColumn].Width = 340;
-        grid.Columns.Add("level", "Level");
-        grid.Columns.Add("log", "Log");
-        grid.Columns.Add("source", "Source");
-        grid.Columns.Add("id", "Event ID");
-        var summary = new DataGridViewTextBoxColumn { Name = "summary", HeaderText = "Summary", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill };
-        grid.Columns.Add(summary);
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        void AddColumn(string name, string header, int minimum, int weight) =>
+            grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = name, HeaderText = header, MinimumWidth = minimum, FillWeight = weight
+            });
+        AddColumn("time", "Time (Windows local)", 105, 138);
+        AddColumn("level", "Level", 52, 60);
+        AddColumn("log", "Log", 46, 55);
+        AddColumn("source", "Source", 72, 105);
+        AddColumn("id", "Event ID", 56, 58);
+        AddColumn("summary", "Summary", 84, 185);
         return grid;
     }
 

@@ -128,8 +128,8 @@ internal sealed class CortexUnifiedProductBuildOwner : IDisposable
                     args.AddRange(["-p:PublishTrimmed=false", "-p:EnableCompressionInSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true"]);
                 arguments = args.ToArray();
             } else if (next == 17) {
-                executable = Path.Combine(inputs.Product, "installer", "PegasusCortex.Setup.exe");
-                directory = Path.Combine(inputs.Product, "installer");
+                executable = Path.Combine(inputs.Product, "PegasusCortex.Setup.exe");
+                directory = inputs.Product;
                 arguments = ["validate-catalog", Path.Combine(inputs.Product, "manifests", "releases", inputs.Release, "product-catalog.v1.json")];
             } else {
                 executable = Path.Combine(inputs.Product, "tools", "nsis", "3.12", "Bin", "makensis.exe");

@@ -30,6 +30,7 @@ $definition = Read-PegasusInstallerDefinition -Path (Join-Path $root 'deploy\x64
 Require ($definition.userSessionStartup -eq $true -and $definition.removeObsoletePrograms -eq $false -and
     $definition.keepRuntimeStopped -eq $true -and
     $definition.userSessionShortcut -ceq 'single' -and
+    $definition.setupPath -ceq 'PegasusCortex.Setup.exe' -and
     $definition.payloadLayout -ceq 'adjacent' -and
     $null -eq $definition.PSObject.Properties['installerState'] -and
     $definition.wizardIconPath -ceq 'branding/Cortex.Setup.ico' -and
@@ -170,7 +171,7 @@ foreach ($text in @('Var PayloadRoot', 'Var PayloadSourceRoot', 'StrCpy $Payload
     'ReadRegStr $ExistingInstallSource HKLM "Software\Pegasus\Example" "InstallSource"',
     'StrCpy $PayloadSourceRoot "$ExistingInstallSource"',
     'IfFileExists "$PayloadRoot\package-manifest.json" product_payload_ready',
-    '"$PayloadRoot\installer\PegasusCortex.Setup.exe" "install-package" "$PayloadRoot"',
+    '"$PayloadRoot\PegasusCortex.Setup.exe" "install-package" "$PayloadRoot"',
     'StrCmp $MaintenanceAction "modify" product_modify_only',
     'Modify mode leaves required Cortex program files and databases unchanged')) {
     Require ($adjacentSource.Contains($text)) "Adjacent installer source lost $text"

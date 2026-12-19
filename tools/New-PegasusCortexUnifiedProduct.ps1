@@ -480,7 +480,7 @@ function Initialize-CortexFullEightOwner {
         @((Join-Path $PSScriptRoot 'windows-installer\full-eight\OwnedBuildJob.cs'),28797,'1ca45fc83f70d4f27e7d668bec12ad276110513a9f31da80d02907af3da56b72'),
         @((Join-Path $PSScriptRoot 'windows-installer\full-eight\OwnedBuildProcess.cs'),30154,'77d9641361d1c0636951a635164f01509c44af2c180b8d3167d431769db7765a'),
         @((Join-Path $PSScriptRoot 'windows-installer\CortexUnifiedProductInputs.cs'),82174,'a5320d3adfa64da9e577424f4e7b6ff9fd35e2c59a6b8d9603da35649708af83'),
-        @((Join-Path $PSScriptRoot 'windows-installer\CortexUnifiedProductBuildOwner.cs'),21326,'73f3433751186493953b5b0e502f52365e46408ba601c9f959872aa8d4b4e7ec')
+        @((Join-Path $PSScriptRoot 'windows-installer\CortexUnifiedProductBuildOwner.cs'),21286,'ac6a61f1dfbdc95bb51625403c6e9ca7db6abda11d61f2dc94b0360df913db38')
     )
     $script:fullEightSourcePins=$specs
     $script:fullEightSourceStreams=[Collections.Generic.List[IO.FileStream]]::new(6)
@@ -611,6 +611,13 @@ $hostPayload = Join-Path $bin 'host'
 $service = Join-Path $bin 'service'
 $ui = Join-Path $bin 'ui'
 $installer = Join-Path $product 'installer'
+$setupRelative = 'PegasusCortex.Setup.exe'
+if ($ownerAdminReuse) {
+    $setupRelative = @($reuseInventory | Where-Object {
+        $_.Path -cin 'PegasusCortex.Setup.exe', 'installer/PegasusCortex.Setup.exe'
+    } | ForEach-Object Path)[0]
+}
+$setupExecutable = Join-Path $product $setupRelative
 $publishes = Join-Path $workRoot 'publishes'
 if(-not $FullEightCreateOnly){New-Item -ItemType Directory -Path $publishes -ErrorAction Stop | Out-Null}
 
@@ -666,10 +673,13 @@ Invoke-Publish -Project (Join-Path $root 'src\pao\pao.csproj') -Destination (Joi
 Merge-OwnedFilesExact -Source (Join-Path $publishes 'pao') -Destination $bin -Names @('pao.exe', 'pao.pdb')
 if(-not $ownerAdminReuse)
 {
-if($FullEightCreateOnly){
-    Invoke-Publish -Project (Join-Path $root 'src\PegasusCortex.Setup\PegasusCortex.Setup.csproj') -Destination (Join-Path $publishes 'setup') -ExpectedFile 'PegasusCortex.Setup.exe' -SingleFile
-    Merge-TreeExact -Source (Join-Path $publishes 'setup') -Destination $installer
-}else{Invoke-Publish -Project (Join-Path $root 'src\PegasusCortex.Setup\PegasusCortex.Setup.csproj') -Destination $installer -ExpectedFile 'PegasusCortex.Setup.exe' -SingleFile}
+Invoke-Publish -Project (Join-Path $root 'src\PegasusCortex.Setup\PegasusCortex.Setup.csproj') -Destination (Join-Path $publishes 'setup') -ExpectedFile 'PegasusCortex.Setup.exe' -SingleFile
+Merge-TreeExact -Source (Join-Path $publishes 'setup') -Destination $product
+if ($FullEightCreateOnly) {
+    [Pegasus.Cortex.InstallerBuild.CortexUnifiedProductBridge]::CreateProductChild($script:fullEightInputs, 'installer')
+} else {
+    New-Item -ItemType Directory -Path $installer -ErrorAction Stop | Out-Null
+}
 foreach ($deploymentFile in @(
         'Invoke-PegasusProdAlphaTrust.ps1', 'PegasusSigning.psm1', 'PegasusTrust.psm1')) {
     Copy-CortexProductFile `
@@ -688,7 +698,7 @@ $requiredEntrypoints = @(
     (Join-Path $bin 'pao.exe'),
     (Join-Path $hostPayload 'Pegasus.AgentOps.ProcessHost.exe'),
     (Join-Path $ui 'Pegasus.AgentOps.UiHost.exe'),
-    (Join-Path $installer 'PegasusCortex.Setup.exe'))
+    $setupExecutable)
 foreach ($entrypoint in $requiredEntrypoints) {
     if (-not (Test-Path -LiteralPath $entrypoint -PathType Leaf)) {
         throw "A unified product entrypoint is absent: '$entrypoint'."
@@ -792,7 +802,7 @@ $roles = @(
     [ordered]@{ role='process-host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\host\Pegasus.AgentOps.ProcessHost.exe')); relativePath='bin/host/Pegasus.AgentOps.ProcessHost.exe' },
     [ordered]@{ role='ui-host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\ui\Pegasus.AgentOps.UiHost.exe')); relativePath='bin/ui/Pegasus.AgentOps.UiHost.exe' },
     [ordered]@{ role='launcher'; component='launcher'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'PegasusCortex.exe')); relativePath='PegasusCortex.exe' },
-    [ordered]@{ role='setup'; component='installer'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'installer\PegasusCortex.Setup.exe')); relativePath='installer/PegasusCortex.Setup.exe' })
+    [ordered]@{ role='setup'; component='installer'; componentVersion=(Get-CortexComponentVersion $setupExecutable); relativePath=$setupRelative })
 $modules = @(
     [ordered]@{
         moduleId='core.bootstrap'; kind='core'; moduleVersion=$releaseVersion; required=$true; statePolicy='none';
@@ -843,16 +853,16 @@ if($FullEightCreateOnly){
     if($catalogValidation.state-cne'Completed' -or $catalogValidation.exitCode-ne0 -or $catalogValidation.softUnknownObserved){throw 'The actual catalog validator is nonqualifying.'}
 }else{
     $catalogValidation = Invoke-CortexBuildProcess `
-        -Executable (Join-Path $installer 'PegasusCortex.Setup.exe') `
+        -Executable $setupExecutable `
         -Arguments @('validate-catalog', $catalogPath) `
-        -WorkingDirectory $installer `
+        -WorkingDirectory (Split-Path -Parent $setupExecutable) `
         -TimeoutSeconds 120
     if ($catalogValidation.ExitCode -ne 0) {
         $details = Get-CortexBuildProcessOutputTail -Text ($catalogValidation.StandardOutput + "`n" + $catalogValidation.StandardError)
         if (-not [string]::IsNullOrWhiteSpace($details)) { $details = "`n$details" }
         throw "The published setup rejected the generated product catalog.$details"
     }
-    Wait-FileReadyForSigning -Path (Join-Path $installer 'PegasusCortex.Setup.exe')
+    Wait-FileReadyForSigning -Path $setupExecutable
 }
 
 if($FullEightUnsignedDiagnostic){

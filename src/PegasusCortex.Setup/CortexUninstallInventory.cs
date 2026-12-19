@@ -144,7 +144,9 @@ public static class CortexUninstallInventory
         var changed = 0;
         foreach (var file in inventory.Files.OrderByDescending(value => value.RelativePath.Length))
         {
-            if (file.RelativePath.StartsWith("installer/", StringComparison.OrdinalIgnoreCase))
+            // The outer uninstaller removes the Setup image after this process exits.
+            if (file.RelativePath.StartsWith("installer/", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(file.RelativePath, CortexProductCatalogV1.StableRolePaths["setup"], StringComparison.OrdinalIgnoreCase))
                 continue;
             var path = Contained(layout.InstallRoot, file.RelativePath);
             if (!File.Exists(path))

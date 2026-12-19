@@ -215,6 +215,14 @@ public static class CortexProductStateProvisioner
         }
     }
 
+    internal static void RequireServiceDataBoundary(CortexProductLayout layout)
+    {
+        layout.RequireRuntimePathsWithinDeclaredRoots();
+        RejectExistingReparseComponents(layout.DataRoot);
+        CortexDataParentBoundary.RequireExistingAncestors(Path.GetDirectoryName(layout.DataRoot)!);
+        Validate(new(layout.DataRoot, AdministratorsSid, CortexDirectoryAccessProfile.StateTraverse));
+    }
+
     public static void EnsureServiceConfiguration(CortexProductLayout layout)
     {
         ArgumentNullException.ThrowIfNull(layout);

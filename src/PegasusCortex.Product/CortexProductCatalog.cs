@@ -79,7 +79,7 @@ public sealed record CortexProductCatalogV1(
             ["process-host"] = "bin/host/Pegasus.AgentOps.ProcessHost.exe",
             ["ui-host"] = "bin/ui/Pegasus.AgentOps.UiHost.exe",
             ["launcher"] = "PegasusCortex.exe",
-            ["setup"] = "installer/PegasusCortex.Setup.exe"
+            ["setup"] = "PegasusCortex.Setup.exe"
         };
 
     public static CortexProductCatalogV1 Create(
@@ -252,6 +252,9 @@ public sealed record CortexProductCatalogV1(
         {
             return true;
         }
+        // Old signed catalogs can still identify the existing maintenance image.
+        if (role.Role == "setup" && role.RelativePath == "installer/PegasusCortex.Setup.exe")
+            return true;
         if (!allowLegacyVersionedRolePaths)
             return false;
 
@@ -264,7 +267,6 @@ public sealed record CortexProductCatalogV1(
             "process-host" => $"versions/execution/{role.ComponentVersion}/host/Pegasus.AgentOps.ProcessHost.exe",
             "ui-host" => $"versions/execution/{role.ComponentVersion}/ui/Pegasus.AgentOps.UiHost.exe",
             "launcher" => "PegasusCortex.exe",
-            "setup" => "installer/PegasusCortex.Setup.exe",
             _ => string.Empty
         };
         return string.Equals(role.RelativePath, legacy, StringComparison.Ordinal);

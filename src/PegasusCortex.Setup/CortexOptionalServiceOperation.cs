@@ -36,8 +36,7 @@ internal static class CortexOptionalServiceOperation
             () => CortexWindowsProductRegistration.HasOwnedOptionalService(registered, admitted.Executable), progress);
         AtStage("optional-service-state", registered.ServiceStateDirectory, () =>
         {
-            CortexPrivilegedCodePath.RequireProtectedAncestors(Directory.Exists(registered.ServiceStateDirectory)
-                ? registered.ServiceStateDirectory : Path.GetDirectoryName(registered.ServiceStateDirectory)!);
+            CortexProductStateProvisioner.RequireServiceDataBoundary(registered);
             CortexProductStateProvisioner.EnsureServiceConfiguration(registered);
         }, progress);
         AtStage("optional-service-maintenance", registered.DataRoot,

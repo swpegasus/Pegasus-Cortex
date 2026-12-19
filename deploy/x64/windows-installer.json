@@ -6,7 +6,7 @@
   "productFolder": "Cortex",
   "releaseVersion": "1.2026.09.29.22.18.A",
   "fileVersion": "1.2026.929.2218",
-  "setupPath": "installer/PegasusCortex.Setup.exe",
+  "setupPath": "PegasusCortex.Setup.exe",
   "launchPath": "PegasusCortex.exe",
   "iconPath": "PegasusCortex.exe",
   "wizardIconPath": "branding/Cortex.Setup.ico",

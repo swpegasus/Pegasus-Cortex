@@ -28,6 +28,7 @@ function Assert-CortexReuseRelativePath {
 
 function Get-CortexReuseRole {
     param([Parameter(Mandatory)][string]$Path)
+    if ($Path -imatch '^PegasusCortex\.Setup\.(?:exe|pdb)$') { return 'setup' }
     if ($Path -imatch '^PegasusCortex\.') {
         if ($Path -in 'PegasusCortex.exe', 'PegasusCortex.pdb') { return 'launcher' }
         throw 'CortexReuse: unexpected launcher closure entry.'
@@ -44,7 +45,6 @@ function Get-CortexReuseRole {
 function Get-CortexReuseRequiredPaths {
     'PegasusCortex.exe'
     'PegasusCortex.pdb'
-    'installer/PegasusCortex.Setup.exe'
     foreach ($directory in 'host', 'service') {
         foreach ($suffix in 'exe', 'dll', 'deps.json', 'runtimeconfig.json') { "bin/$directory/Pegasus.AgentOps.ProcessHost.$suffix" }
     }
@@ -86,6 +86,8 @@ function ConvertTo-CortexReuseRows {
     if ($selected.Count -gt 10000) { throw 'CortexReuse: reused entry count is out of bounds.' }
     $selectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($row in $selected) { [void]$selectedPaths.Add($row.Path) }
+    $setupPaths = @('PegasusCortex.Setup.exe', 'installer/PegasusCortex.Setup.exe' | Where-Object { $selectedPaths.Contains($_) })
+    if ($setupPaths.Count -ne 1) { throw 'CortexReuse: the baseline must contain exactly one Setup image.' }
     foreach ($required in Get-CortexReuseRequiredPaths) {
         if (-not $selectedPaths.Contains($required)) { throw "CortexReuse: mandatory closure leaf is missing: $required" }
     }

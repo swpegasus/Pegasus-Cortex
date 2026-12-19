@@ -6,6 +6,8 @@ using Pegasus.Cortex.Setup;
 CortexSetupReporter setupReporter = CortexSetupReporter.ConsoleOnly();
 try
 {
+if (args.Length == 0) return CortexSetupWindow.Run();
+
 if (args is ["install-execution-service", "--install-root", var serviceInstallRoot])
 {
     setupReporter = setupReporter.PersistForElevatedRegisteredOperation(serviceInstallRoot);

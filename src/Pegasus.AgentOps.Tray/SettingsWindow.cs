@@ -29,13 +29,14 @@ internal sealed class SettingsWindow : Form
         Text = "Pegasus Cortex";
         CortexTheme.Apply(this);
         AutoScaleMode = AutoScaleMode.Font;
-        MinimumSize = new Size(920, 640);
-        Size = new Size(1160, 780);
+        var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+        MinimumSize = new Size(Math.Min(800, workingArea.Width), Math.Min(520, workingArea.Height));
+        Size = new Size(Math.Min(1080, workingArea.Width), Math.Min(720, workingArea.Height));
         StartPosition = FormStartPosition.CenterScreen;
         CortexWindowIcon.Apply(this);
         var navigation = new FlowLayoutPanel
         {
-            Dock = DockStyle.Left, Width = 224, FlowDirection = FlowDirection.TopDown,
+            Dock = DockStyle.Left, Width = 188, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, AutoScroll = true, Padding = new Padding(16, 20, 12, 16)
         };
         navigation.Controls.Add(new Label
@@ -46,8 +47,10 @@ internal sealed class SettingsWindow : Form
         {
             var button = new RadioButton
             {
-                Appearance = Appearance.Button, Text = name, AccessibleName = name, UseMnemonic = false,
-                Width = 190, Height = 46, TextAlign = ContentAlignment.MiddleLeft,
+                Appearance = Appearance.Button,
+                Text = name == "Connections & access" ? "Connections" : name,
+                AccessibleName = name, UseMnemonic = false,
+                Width = 154, Height = 40, TextAlign = ContentAlignment.MiddleLeft,
                 Margin = new Padding(0, 0, 0, 8), FlatStyle = FlatStyle.Flat
             };
             button.CheckedChanged += (_, _) => { if (button.Checked) Navigate(name); };
@@ -56,12 +59,12 @@ internal sealed class SettingsWindow : Form
         }
         navigation.Controls.Add(new Label
         {
-            AutoSize = true, MaximumSize = new Size(180, 0), MinimumSize = new Size(180, 40),
+            AutoSize = true, MaximumSize = new Size(146, 0), MinimumSize = new Size(146, 40),
             Text = "Build\n" + CortexBranding.BuildVersion, UseMnemonic = false,
             AccessibleName = "Cortex build version", Margin = new Padding(8, 12, 0, 0)
         });
         var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 0, 20, 16) };
-        var heading = new Panel { Dock = DockStyle.Top, Height = 86, Padding = new Padding(16, 20, 0, 8) };
+        var heading = new Panel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(16, 12, 0, 8) };
         heading.Controls.Add(_title);
         main.Controls.Add(_content);
         main.Controls.Add(heading);

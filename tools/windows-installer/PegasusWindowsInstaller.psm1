@@ -208,6 +208,7 @@ function New-PegasusWindowsInstallerSource {
     }
     $maintenanceSetupRelative = if ($privateBootstrap) { 'installer\PegasusCortexInstaller.exe' } else { 'installer\Setup.exe' }
     $setupDirectory = Split-Path -Parent $setupRelative
+    if (-not $setupDirectory) { $setupDirectory = Split-Path -Parent $maintenanceSetupRelative }
     $trustDirectory = Split-Path -Parent $trustRelative
     $payloadLayout = if ($null -ne $Definition.PSObject.Properties['payloadLayout']) {
         [string]$Definition.payloadLayout
@@ -486,7 +487,8 @@ Section /o "Remove Cortex guidance from Codex" SEC_CODEX_GUIDANCE_REMOVE
 codex_guidance_remove_done:
 SectionEnd
 '@
-        $codexSections = $codexSections.Replace('$PLUGINSDIR\product', $payloadRootReference)
+        $codexSections = $codexSections.Replace('$PLUGINSDIR\product\installer\PegasusCortex.Setup.exe', "$payloadRootReference\$setupRelative").
+            Replace('$PLUGINSDIR\product', $payloadRootReference)
         # Every optional feature is a separate explicit section. An unselected
         # section has no command, no package admission, and no target inspection.
         $codexFunctions = @'

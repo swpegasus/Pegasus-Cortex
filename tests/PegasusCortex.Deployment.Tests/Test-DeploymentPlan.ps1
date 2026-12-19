@@ -267,7 +267,7 @@ Assert-True -Condition ($packagedGuidance.StartsWith("## Pegasus Cortex continui
 $requiredFiles = @(
     'PegasusCortex.exe',
     'bin\pao.exe',
-    'installer\PegasusCortex.Setup.exe',
+    'PegasusCortex.Setup.exe',
     'docs\STARTER_PROGRAMMING_TENETS.txt',
     'docs\PAO_WINDOWS_REGISTRY.md',
     'docs\PAO_PROCESS_THREADS.md',
@@ -285,7 +285,7 @@ Assert-True -Condition ($null -ne $outerSignature.SignerCertificate -and
     $outerSignature.SignerCertificate.Thumbprint -ceq $installerVerification.PublisherThumbprint) `
     -Message 'The NSIS installer does not carry the pinned publisher Authenticode signature.'
 
-$setup = Join-Path $unified 'installer\PegasusCortex.Setup.exe'
+$setup = Join-Path $unified 'PegasusCortex.Setup.exe'
 $catalogRun = Invoke-CortexBuildProcess -Executable $setup `
     -Arguments @('validate-catalog', $catalogPath) -WorkingDirectory $unified -TimeoutSeconds 120
 Assert-True -Condition ($catalogRun.ExitCode -eq 0) `

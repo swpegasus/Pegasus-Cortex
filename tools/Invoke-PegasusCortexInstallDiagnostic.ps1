@@ -47,12 +47,16 @@ function Resolve-LocalDiagnosticPath([string] $Value) {
 $package = Resolve-LocalDiagnosticPath $PackageRoot
 $report = Resolve-LocalDiagnosticPath $ReportPath
 $setup = if ([string]::IsNullOrWhiteSpace($SetupPath)) {
-    Resolve-LocalDiagnosticPath ([IO.Path]::Combine($package, 'installer', 'PegasusCortex.Setup.exe'))
+    $candidates = @('PegasusCortex.Setup.exe', 'installer\PegasusCortex.Setup.exe' |
+        ForEach-Object { Resolve-LocalDiagnosticPath ([IO.Path]::Combine($package, $_)) } |
+        Where-Object { [IO.File]::Exists($_) })
+    if ($candidates.Count -ne 1) { throw 'The admitted package must contain exactly one Pegasus Cortex Setup executable.' }
+    $candidates[0]
 } else {
     Resolve-LocalDiagnosticPath $SetupPath
 }
 if (-not [IO.File]::Exists($setup)) {
-    throw 'The admitted package does not contain installer/PegasusCortex.Setup.exe.'
+    throw 'The selected Pegasus Cortex Setup executable is missing.'
 }
 if ([IO.File]::Exists($report) -or [IO.Directory]::Exists($report)) {
     throw 'The report destination is occupied; preserve the original report and select a new filename.'

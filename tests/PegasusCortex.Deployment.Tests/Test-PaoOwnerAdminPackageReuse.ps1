@@ -54,13 +54,14 @@ function Write-FixtureFile {
 }
 
 function New-ReuseFixture {
-    param([switch]$NoAffected)
+    param([switch]$NoAffected, [switch]$RootSetup)
     $script:CaseNumber++
     $directory = Join-Path $script:RunRoot ('c{0:d3}' -f $script:CaseNumber)
     $baseline = Join-Path $directory 'b'; $product = Join-Path $directory 'p'
     [void][IO.Directory]::CreateDirectory($baseline); [void][IO.Directory]::CreateDirectory($product)
     $paths = @(
         @(Get-CortexReuseRequiredPaths)
+        $(if ($RootSetup) { 'PegasusCortex.Setup.exe' } else { 'installer/PegasusCortex.Setup.exe' })
         'bin/host/Pegasus.AgentOps.ProcessHost.pdb'
         'bin/service/Pegasus.AgentOps.ProcessHost.pdb'
         'installer/resources/setup.txt'
@@ -79,6 +80,15 @@ function New-ReuseFixture {
     $inventory = @(Get-CortexOwnerAdminReuseInventory -Manifest $manifest)
     if (-not $NoAffected) { Write-FixtureFile $product 'bin/host/PegasusCortex.Host.dll' ([Text.Encoding]::UTF8.GetBytes('fresh affected role fixture')) }
     [pscustomobject]@{ Directory = $directory; Baseline = $baseline; Product = $product; Manifest = $manifest; Inventory = $inventory }
+}
+
+Invoke-Fixture 'root-setup-image-and-ambiguous-layout-refusal' {
+    $fixture = New-ReuseFixture -RootSetup
+    Copy-CortexOwnerAdminReusedRoles -BaselineRoot $fixture.Baseline -ProductRoot $fixture.Product -Inventory $fixture.Inventory | Out-Null
+    Assert-Fixture (Test-Path -LiteralPath (Join-Path $fixture.Product 'PegasusCortex.Setup.exe') -PathType Leaf) 'Setup was not carried at the root.'
+    $row = $fixture.Manifest.files | Where-Object path -ceq 'PegasusCortex.Setup.exe'
+    $fixture.Manifest.files += [pscustomobject]@{ path = 'installer/PegasusCortex.Setup.exe'; bytes = $row.bytes; sha256 = $row.sha256 }
+    Assert-FixtureRejects { Get-CortexOwnerAdminReuseInventory -Manifest $fixture.Manifest } 'exactly one Setup image'
 }
 
 Invoke-Fixture 'fixed-four-role-inventory-and-create-only-copy' {
