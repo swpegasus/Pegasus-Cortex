@@ -2,9 +2,13 @@
 
 Local continuity, knowledge retrieval and bounded Windows tools for Pegasus and compatible AI clients. A modular foundation for a **Windows R&D environment for AI**: keep useful context close, connect the tools you need, and build workflows on systems you control. Published by Shayne Winter under the [Pegasus Community License 1.0](LICENSE).
 
-[**Download the prepared Windows x64 development release**](https://github.com/swpegasus/Pegasus-Cortex/releases)
+[**Windows installer downloads on Cerebral Releases**](https://github.com/swpegasus/Pegasus-Cerebral/releases)
 
 [**Cortex website and learning guide**](https://cerebral.shaynewinter.com/cortex/)
+
+This repository hosts Cortex source. The signed Windows distribution belongs in
+the Cerebral installation kit, where Cortex is bundled as a prerequisite. The
+kit's `Prerequisites/Downloads.html` links to downloads and installation guides.
 
 The Cortex section of the Cerebral website introduces the product for people who
 are new to AI. It explains its evolution, practical workflows and how to get
