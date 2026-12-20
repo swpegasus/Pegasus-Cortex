@@ -17,6 +17,9 @@ internal static partial class CortexStableLauncher
     {
         if (!OperatingSystem.IsWindows())
             return null;
+        // The flat package's semantic child executes directly from the same folder as the launcher.
+        if (string.Equals(Path.GetFileName(Environment.ProcessPath), "PegasusCortex.Semantics.exe", StringComparison.OrdinalIgnoreCase))
+            return null;
 
         var programFiles = Environment.GetFolderPath(
             Environment.SpecialFolder.ProgramFiles);
