@@ -4,6 +4,9 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 using Pegasus.AgentOps.Engine;
 using Pegasus.Cortex.Product;
 
+#if CORTEX_REHEARSAL_SERVICE
+return await Pegasus.AgentOps.Service.CortexRehearsalService.RunAsync(args);
+#else
 #if DEBUG
 if(args.Contains("--console-fixture",StringComparer.Ordinal))
 {
@@ -44,3 +47,4 @@ catch(Exception ex)
     ServiceStartupTrace.Write(ServiceStartupTrace.TryResolveRoot(),"host-failed",ex.GetType().Name);
     throw;
 }
+#endif

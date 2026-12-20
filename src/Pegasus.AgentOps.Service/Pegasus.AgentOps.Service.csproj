@@ -17,6 +17,7 @@
     <AgentOpsNeedsProcessHost>true</AgentOpsNeedsProcessHost>
     <AssemblyName>PegasusCortex.ExecutionService</AssemblyName>
     <RootNamespace>Pegasus.AgentOps.Service</RootNamespace>
+    <DefineConstants Condition="'$(CortexRehearsalService)' == 'true'">$(DefineConstants);CORTEX_REHEARSAL_SERVICE</DefineConstants>
   </PropertyGroup>
 
 </Project>
