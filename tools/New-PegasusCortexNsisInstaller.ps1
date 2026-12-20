@@ -150,7 +150,7 @@ Write-Json -Path (Join-Path $package 'installer-contract.v7.json') -Value ([orde
     downgrade='blocked';
     progress='plain status stages omit transaction identifiers during normal operation; persistent logs and failure receipts retain one internal RID for diagnostics';
     uninstall='validated uninstall.v1.dat inventory; immutable files and owned execution registrations removed; data-location binding and every database retained; ordinary uninstall exposes no data-deletion option';
-    maintenance='the signed coordinator is cached as installer/Setup.exe; Add/Remove Programs exposes exact Modify, Repair, and Uninstall routes; the registered external companion source is reused for repair/update without duplicating the product payload';
+    maintenance='the signed coordinator is cached as installer/PegasusCortexInstaller.exe; Add/Remove Programs exposes exact Modify, Repair, and Uninstall routes; the registered external companion source is reused for repair/update without duplicating the product payload';
     optionDetection='no hidden setup executable or feature-state probe runs before the wizard; every optional feature starts inactive';
     newOptionPolicy='fresh install, upgrade, repair, and Modify leave every unselected optional feature untouched; install, repair, and remove are separate explicitly selected routines';
     trust=[ordered]@{

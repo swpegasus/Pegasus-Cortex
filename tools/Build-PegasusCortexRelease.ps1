@@ -25,6 +25,7 @@ $signing = @{ RootThumbprint=$RootThumbprint; PublisherThumbprint=$PublisherThum
 Push-Location $root
 try {
     Write-Host 'Release stage: focused Setup build and fixtures'
+    & (Join-Path $root 'tests\PegasusCortex.Deployment.Tests\Test-PrivateBootstrapSource.ps1')
     # PAO's isolated PowerShell host does not predefine LASTEXITCODE before the
     # first native process. Initialize it so strict mode observes the actual
     # dotnet result rather than failing after a successful first invocation.

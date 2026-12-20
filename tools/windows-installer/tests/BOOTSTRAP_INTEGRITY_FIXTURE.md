@@ -1,6 +1,7 @@
 # Installer temporary-file integrity fixture
 
-This is a source-only review fixture. It has not yet been compiled or run.
+This is an isolated review fixture. Compiling the fixture and running the
+frame tests alone do not establish a successful protected load.
 It performs no product installation, registry, certificate, service, network,
 or machine-configuration operation. It does not exercise the signed package
 admission, private installer guard, or transferred-handle crash behavior.
@@ -24,10 +25,15 @@ The proposed bounded preparation is:
    `BootstrapIntegrityHost.exe`, not a release installer. It reuses the real
    `ProtectedStage`, `ResourceFile` and `ChildLaunch` source.
 
-After separate review and authorization of the actual elevated test, run the
-fixture host with no arguments. It creates its own protected stage, prints
+The live test is pending. The Setup test project still needs the independent
+medium-integrity observer described below. Do not release the barrier without
+the matching pre-load receipt. A queued non-interactive run cannot supply the
+operator's confirmation.
+
+Once the observer is available and the elevated test has been reviewed and
+authorized, run the fixture host with no arguments. It creates its own protected stage, prints
 `PRELOAD_PATH` and a volume ID, file ID and SHA-256, and attaches a debugger
-only to its own fixture child. Before the plugin call, run the existing
+only to its own fixture child. Before the plugin call, run
 `PegasusCortex.Setup.Tests.dll --bootstrap-mic-observe <plugin-directory>`
 as the actual separate medium-integrity signed-in user. Use the directory
 containing the printed `System.dll`, not the DLL path itself. Retain its PASS

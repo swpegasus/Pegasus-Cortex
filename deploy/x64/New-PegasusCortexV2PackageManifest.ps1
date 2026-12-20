@@ -384,7 +384,7 @@ function Get-PackageIdentity {
         [string]$contract.packageAdmission -cne 'outer detached signature and exact inventory admit the complete companion folder; nested product detached signature and exact immutable-file hashes remain the required security boundary' -or
         [string]$contract.progress -cne 'plain status stages omit transaction identifiers during normal operation; persistent logs and failure receipts retain one internal RID for diagnostics' -or
             [string]$contract.uninstall -cne 'validated uninstall.v1.dat inventory; immutable files and owned execution registrations removed; data-location binding and every database retained; ordinary uninstall exposes no data-deletion option' -or
-            [string]$contract.maintenance -cne 'the signed coordinator is cached as installer/Setup.exe; Add/Remove Programs exposes exact Modify, Repair, and Uninstall routes; the registered external companion source is reused for repair/update without duplicating the product payload' -or
+            [string]$contract.maintenance -cne 'the signed coordinator is cached as installer/PegasusCortexInstaller.exe; Add/Remove Programs exposes exact Modify, Repair, and Uninstall routes; the registered external companion source is reused for repair/update without duplicating the product payload' -or
             [string]$contract.optionDetection -cne 'no hidden setup executable or feature-state probe runs before the wizard; every optional feature starts inactive' -or
             [string]$contract.newOptionPolicy -cne 'fresh install, upgrade, repair, and Modify leave every unselected optional feature untouched; install, repair, and remove are separate explicitly selected routines' -or
             $components.Count -ne 4 -or
