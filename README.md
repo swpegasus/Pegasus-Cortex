@@ -87,7 +87,7 @@ client when you want to connect an AI assistant. Internet access is needed to
 download the release and any separately chosen tools; the default local Cortex
 connection stays on this computer.
 
-The new installer is undergoing clean-machine testing. When released, use the
+For clean Windows installations, use the
 [complete Cerebral x64 kit](https://github.com/swpegasus/Pegasus-Cerebral/releases).
 Keep the `Prerequisites` and `Pegasus-Cortex-Setup` folders together with
 the desktop installer. Existing installations with the older directory

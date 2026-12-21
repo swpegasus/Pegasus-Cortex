@@ -6,7 +6,7 @@ feed, an installed Cortex instance, or access to a live Cortex service.
 
 ## Install the prepared product
 
-The clean x64 layout is still being tested. The intended distribution is the [Cerebral installation kit](https://github.com/swpegasus/Pegasus-Cerebral/releases). Extract it in full and run `Cerebral-Setup.exe` to check and install the shared .NET 10 SDK and runtimes before Cortex starts.
+Download all five parts of the [combined Windows x64 kit](https://github.com/swpegasus/Pegasus-Cerebral/releases/tag/v0.2.23-win-x64-20261221) to one folder. Extract the `.001` file with 7-Zip, keep `Kit` and `Plugins` together and open `Kit\Cerebral-Setup.exe`. Setup installs the shared .NET 10 SDK and runtimes before Cortex starts. See the [installation guide](https://github.com/swpegasus/Pegasus-Cerebral/blob/main/docs/INSTALLATION.md) for the clean installation and maintenance checks.
 
 ### Previous standalone archive
 
