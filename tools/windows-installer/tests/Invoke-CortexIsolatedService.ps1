@@ -168,6 +168,7 @@ $bodyFailure = $null
 $cleanupFailure = $null
 $servicePid = 0
 $serviceExitCode = $null
+$scmExitCode = $null
 try {
     $existing = $machine.OpenSubKey($keyName)
     if ($existing) { $existing.Dispose(); throw 'The rehearsal registry key already exists.' }
@@ -257,6 +258,9 @@ try {
             if ($service.State -ne 'Stopped' -or ($process -and -not $process.WaitForExit(5000))) {
                 throw 'The original rehearsal process has not exited.'
             }
+            # Capture the stopped instance before deletion. The first SCM
+            # sample can already be Stopped, with no original PID to open.
+            $scmExitCode = $service.ExitCode
             if ($process) { $serviceExitCode = $process.ExitCode }
             Invoke-ServiceCommand @('delete', $name)
             if (Get-RehearsalService) { throw 'The rehearsal service has not been removed.' }
@@ -281,13 +285,25 @@ try {
     }
 }
 
-if (-not ($bodyFailure -or $cleanupFailure) -and $serviceExitCode -ne 0) {
+$failureStage = switch ($scmExitCode) {
+    0x20000001 { 'identity' }
+    0x20000002 { 'image-location' }
+    0x20000003 { 'image-protection' }
+    0x20000004 { 'registration' }
+    0x20000005 { 'configuration' }
+    0x20000006 { 'state-permissions' }
+    0x20000007 { 'pipe' }
+    default { $null }
+}
+if (-not ($bodyFailure -or $cleanupFailure) -and ($serviceExitCode -ne 0 -or $scmExitCode -ne 0)) {
     $bodyFailure = 'The original rehearsal service did not exit with code 0.'
 }
+if ($bodyFailure -and $failureStage) { $bodyFailure += " Service stage: $failureStage." }
 $ok = -not ($bodyFailure -or $cleanupFailure)
 [pscustomobject]@{
     ok = $ok; instance = $Instance; service = $name; servicePid = $servicePid
     registryKey = "HKLM\$keyName"; dataFolder = $state; stagedFiles = $copied.Count
-    serviceExitCode = $serviceExitCode; testFailure = $bodyFailure; cleanupFailure = $cleanupFailure
+    serviceExitCode = $serviceExitCode; scmExitCode = $scmExitCode; failureStage = $failureStage
+    testFailure = $bodyFailure; cleanupFailure = $cleanupFailure
 } | ConvertTo-Json -Compress
 if (-not $ok) { exit 1 }

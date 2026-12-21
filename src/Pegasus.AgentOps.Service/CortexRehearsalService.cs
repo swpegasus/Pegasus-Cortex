@@ -52,28 +52,56 @@ internal static class CortexRehearsalService
         public string PipeName => $"Pegasus.Cortex.Rehearsal.{Instance}";
     }
 
-    private sealed class RehearsalWorker(RehearsalPlan plan) : BackgroundService
+    // Use the Win32 application-defined range (bit 29) so the controller
+    // can distinguish startup failures even if it misses the live process.
+    // No trace file or extra write permission is needed for the service SID.
+    private enum Failure
+    {
+        Identity = 0x20000001, ImageLocation, ImageProtection, Registration,
+        Configuration, StatePermissions, Pipe
+    }
+
+    private sealed class RehearsalWorker(RehearsalPlan plan, IHostApplicationLifetime lifetime,
+        IHostLifetime hostLifetime) : BackgroundService
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            using var identity = WindowsIdentity.GetCurrent();
-            var serviceSid = (SecurityIdentifier)new NTAccount(plan.Account).Translate(typeof(SecurityIdentifier));
-            if (identity.User != serviceSid) throw new UnauthorizedAccessException("The rehearsal requires its own Windows virtual service account.");
+            var stage = Failure.Identity;
+            try
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                var serviceSid = (SecurityIdentifier)new NTAccount(plan.Account).Translate(typeof(SecurityIdentifier));
+                if (identity.User != serviceSid) throw new UnauthorizedAccessException("The rehearsal requires its own Windows virtual service account.");
 
-            var image = Environment.ProcessPath ?? throw new InvalidOperationException("The rehearsal image is unavailable.");
-            if (!SamePath(image, Path.Combine(plan.ProgramRoot, "PegasusCortex.ExecutionService.exe")))
-                throw new InvalidDataException("The rehearsal is running from an unexpected directory.");
-            CortexPrivilegedCodePath.RequireProtectedImage(plan.ProgramRoot, image);
+                stage = Failure.ImageLocation;
+                var image = Environment.ProcessPath ?? throw new InvalidOperationException("The rehearsal image is unavailable.");
+                if (!SamePath(image, Path.Combine(plan.ProgramRoot, "PegasusCortex.ExecutionService.exe")))
+                    throw new InvalidDataException("The rehearsal is running from an unexpected directory.");
+                stage = Failure.ImageProtection;
+                CortexPrivilegedCodePath.RequireProtectedImage(plan.ProgramRoot, image);
 
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var registration = machine.OpenSubKey(plan.RegistryKey, writable: false)
-                ?? throw new InvalidDataException("The rehearsal registration is absent.");
-            RequireRegisteredPath(registration, "ProgramRoot", plan.ProgramRoot);
-            RequireRegisteredPath(registration, "StateRoot", plan.StateRoot);
+                stage = Failure.Registration;
+                using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var registration = machine.OpenSubKey(plan.RegistryKey, writable: false)
+                    ?? throw new InvalidDataException("The rehearsal registration is absent.");
+                RequireRegisteredPath(registration, "ProgramRoot", plan.ProgramRoot);
+                RequireRegisteredPath(registration, "StateRoot", plan.StateRoot);
 
-            var configuration = ServiceConfigurationLoader.Load(plan.StateRoot, Path.Combine(plan.StateRoot, "service.v1.json"));
-            await AuthenticatedPipeHost.RunOperationsAsync(plan.PipeName, configuration.OwnerSid,
-                (request, peer, token) => ReadStatus(configuration.OwnerSid, request, peer, token), stoppingToken);
+                stage = Failure.Configuration;
+                var configuration = ServiceConfigurationLoader.Load(plan.StateRoot, Path.Combine(plan.StateRoot, "service.v1.json"));
+                stage = Failure.Pipe;
+                await AuthenticatedPipeHost.RunOperationsAsync(plan.PipeName, configuration.OwnerSid,
+                    (request, peer, token) => ReadStatus(configuration.OwnerSid, request, peer, token), stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                if (error is ServiceConfigurationException { Code: "service_state_acl_invalid" })
+                    stage = Failure.StatePermissions;
+                Environment.ExitCode = (int)stage;
+                if (hostLifetime is WindowsServiceLifetime service) service.ExitCode = (int)stage;
+                lifetime.StopApplication();
+            }
         }
 
         private Task<OperationReceipt> ReadStatus(string ownerSid, OperationRequest request, LocalPeer peer, CancellationToken cancellationToken)

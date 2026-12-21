@@ -59,14 +59,16 @@ public static class CortexPrivilegedCodePath
             if (!directory.Exists || (directory.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new UnauthorizedAccessException("A privileged product ancestor is absent or redirected.");
             var security = directory.GetAccessControl();
-            RequireAncestorAccess(security,
-                string.Equals(directory.FullName, root, StringComparison.OrdinalIgnoreCase), trusted);
+            var productRoot = string.Equals(directory.FullName, root, StringComparison.OrdinalIgnoreCase);
+            var systemVolume = !productRoot && directory.Parent is null &&
+                CortexLocationPathIdentity.IsWindowsVolumeRoot(directory.FullName);
+            RequireAncestorAccess(security, productRoot, trusted, systemVolume);
         }
     }
 
     [SupportedOSPlatform("windows")]
     internal static void RequireAncestorAccess(DirectorySecurity security, bool productRoot,
-        IReadOnlySet<string> trusted)
+        IReadOnlySet<string> trusted, bool systemVolume = false)
     {
         var descriptor = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
         if (descriptor.Owner is null || !trusted.Contains(descriptor.Owner.Value) || descriptor.DiscretionaryAcl is null)
@@ -83,6 +85,13 @@ public static class CortexPrivilegedCodePath
             if (rule.AccessControlType == AccessControlType.Allow &&
                 (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
                 (unchecked((uint)rule.FileSystemRights) & forbidden) != 0 && !trusted.Contains(rule.IdentityReference.Value))
+            {
+                // Windows Sandbox grants Authenticated Users Modify on the volume
+                // itself. This grants no DELETE_CHILD, WRITE_DAC or WRITE_OWNER.
+                // Every existing child, including Program Files, was checked above.
+                if (systemVolume && !productRoot && rule.IdentityReference.Value == "S-1-5-11" &&
+                    rule.FileSystemRights == (FileSystemRights.Modify | FileSystemRights.Synchronize)) continue;
                 throw new UnauthorizedAccessException("A privileged product ancestor permits replacement by an untrusted principal.");
+            }
     }
 }

@@ -23,6 +23,18 @@ internal static class CortexLocationPathIdentity
     private const int PathNotFound = 3;
     private const int MaximumFinalPathCharacters = 32768;
 
+    internal static bool IsWindowsVolumeRoot(string path)
+    {
+        if (!string.Equals(path, Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase) ||
+            new DriveInfo(path).DriveType != DriveType.Fixed) return false;
+        using var handle = OpenMetadata(path, out var error);
+        if (handle.IsInvalid) throw MetadataFailure(error);
+        RequireRegular(ReadInformation(handle), directory: true);
+        // FinalPath validates the volume GUID. A drive alias to a subdirectory
+        // has a suffix and is an ordinary, potentially replaceable ancestor.
+        return FinalPath(handle).Length == @"\\?\Volume{00000000-0000-0000-0000-000000000000}\".Length;
+    }
+
     internal static string CanonicalRoot(string value)
     {
         var canonical = CanonicalPath(value);

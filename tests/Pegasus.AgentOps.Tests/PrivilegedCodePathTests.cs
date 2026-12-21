@@ -8,6 +8,22 @@ internal static class PrivilegedCodePathTests
     {
         var trusted = new HashSet<string>(StringComparer.Ordinal) { "S-1-5-18", "S-1-5-32-544" };
         var user = new SecurityIdentifier("S-1-5-21-100-200-300-1001");
+        var authenticated = new SecurityIdentifier("S-1-5-11");
+        var volume = Describe("S-1-5-18");
+        volume.AddAccessRule(new(authenticated, FileSystemRights.Modify, AccessControlType.Allow));
+        CheckAccess(volume, false, true, systemVolume: true);
+        CheckAccess(volume, false, false);
+        CheckAccess(volume, true, false, systemVolume: true);
+        foreach (var extra in new[] { FileSystemRights.DeleteSubdirectoriesAndFiles, FileSystemRights.TakeOwnership,
+            FileSystemRights.ChangePermissions })
+        {
+            var dangerous = Describe();
+            dangerous.AddAccessRule(new(authenticated, FileSystemRights.Modify | extra, AccessControlType.Allow));
+            CheckAccess(dangerous, false, false, systemVolume: true);
+        }
+        var foreign = Describe();
+        foreign.AddAccessRule(new(user, FileSystemRights.Modify, AccessControlType.Allow));
+        CheckAccess(foreign, false, false, systemVolume: true);
         var adjacent = Describe();
         adjacent.AddAccessRule(new(user, FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories |
             FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, AccessControlType.Allow));
@@ -53,11 +69,11 @@ internal static class PrivilegedCodePathTests
         Console.WriteLine("PASS privileged-code ancestor admission permits sibling creation, rejects replacement/root writes and preserves descriptors (pure Windows ACL fixtures)");
         return Task.CompletedTask;
 
-        void CheckAccess(DirectorySecurity security, bool root, bool allowed)
+        void CheckAccess(DirectorySecurity security, bool root, bool allowed, bool systemVolume = false)
         {
             var before = security.GetSecurityDescriptorBinaryForm();
             var accepted = true;
-            try { CortexPrivilegedCodePath.RequireAncestorAccess(security, root, trusted); }
+            try { CortexPrivilegedCodePath.RequireAncestorAccess(security, root, trusted, systemVolume); }
             catch (UnauthorizedAccessException) { accepted = false; }
             if (accepted != allowed || !before.SequenceEqual(security.GetSecurityDescriptorBinaryForm()))
                 throw new InvalidOperationException("Code boundary admission or nonmutating descriptor contract failed.");
