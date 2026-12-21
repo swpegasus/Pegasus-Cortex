@@ -20,16 +20,20 @@ internal static class OwnerAdminStateBoundaryTests
             WindowsOwnerAdminLauncher.RequireTrustedAcl(acl,directory:true,ancestor:true,stateDataAncestor:true,systemVolume:true);
         var volume=Security(modify,"S-1-5-11");
         Preserve(volume,()=>AdmitVolume(volume));
+        Preserve(volume,()=>MaintenanceModeStore.RequireProtectedAncestor(volume,systemVolume:true));
+        RejectMaintenance(volume,systemVolume:false);
         RejectPreserving(volume,()=>AdmitStateAncestor(volume));
         RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:true,ancestor:true,systemVolume:true));
         RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:true,stateDataAncestor:true,systemVolume:true));
         RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:false,ancestor:true,stateDataAncestor:true,systemVolume:true));
         var wrongPrincipal=Security(modify);
         RejectPreserving(wrongPrincipal,()=>AdmitVolume(wrongPrincipal));
+        RejectMaintenance(wrongPrincipal);
         foreach(var extra in new[]{FileSystemRights.DeleteSubdirectoriesAndFiles,FileSystemRights.ChangePermissions,FileSystemRights.TakeOwnership})
         {
             var excessive=Security(modify | extra,"S-1-5-11");
             RejectPreserving(excessive,()=>AdmitVolume(excessive));
+            RejectMaintenance(excessive);
         }
 
         foreach(var rights in new[]
@@ -71,6 +75,8 @@ internal static class OwnerAdminStateBoundaryTests
         var rawBytes=new byte[raw.BinaryLength];raw.GetBinaryForm(rawBytes,0);
         noDacl.SetSecurityDescriptorBinaryForm(rawBytes);
         RejectPreserving(noDacl,()=>AdmitStateAncestor(noDacl));
+        RejectMaintenance(noDacl);
+        RejectMaintenance(foreignOwner);
         RejectPreserving(noDacl,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(noDacl,directory:true,ancestor:true));
 
         // Read only the two already-public shared parents. Do not enumerate
@@ -113,6 +119,15 @@ internal static class OwnerAdminStateBoundaryTests
     {
         var before=security.GetSecurityDescriptorBinaryForm();check();
         Check(before.SequenceEqual(security.GetSecurityDescriptorBinaryForm()),"Descriptor admission changed its input.");
+    }
+    private static void RejectMaintenance(DirectorySecurity security,bool systemVolume=true)
+    {
+        Preserve(security,()=>
+        {
+            try{MaintenanceModeStore.RequireProtectedAncestor(security,systemVolume);}
+            catch(AgentOpsException error)when(error.Code=="maintenance_state_unavailable"){return;}
+            throw new Exception("Unsafe maintenance ancestor was admitted.");
+        });
     }
     private static void RejectPreserving(DirectorySecurity security,Action check)
     {

@@ -1,9 +1,9 @@
 {
     "schemaVersion":  1,
-    "releaseVersion":  "2.2026.12.21.00.37.A",
-    "nuGetVersion":  "2.20261221.37-a",
+    "releaseVersion":  "2.2026.12.21.02.15.A",
+    "nuGetVersion":  "2.20261221.215-a",
     "assemblyVersion":  "2.0.0.0",
-    "fileVersion":  "2.2026.1221.37",
+    "fileVersion":  "2.2026.1221.215",
     "releaseChannel":  "Prod Alpha",
     "timestampBasis":  "America/Los_Angeles",
     "sameMinuteRevisionRange":  "A-A",

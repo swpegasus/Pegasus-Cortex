@@ -237,10 +237,23 @@ internal sealed class MaintenanceModeStore : IMaintenanceModeSource
         for(var parent=directory.Parent;parent is not null;parent=parent.Parent)
         {
             var ancestor=parent.GetAccessControl(AccessControlSections.Access|AccessControlSections.Owner);
-            if(ancestor.GetOwner(typeof(SecurityIdentifier))?.Value is not(SystemSid or AdminsSid or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"))throw new AgentOpsException("maintenance_state_unavailable");
-            var replace=FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership;
-            foreach(FileSystemAccessRule rule in ancestor.GetAccessRules(true,true,typeof(SecurityIdentifier)))
-                if((rule.PropagationFlags&PropagationFlags.InheritOnly)==0&&rule.AccessControlType==AccessControlType.Allow&&(rule.FileSystemRights&replace)!=0&&rule.IdentityReference.Value is not(SystemSid or AdminsSid or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"))throw new AgentOpsException("maintenance_state_unavailable");
+            RequireProtectedAncestor(ancestor,
+                parent.Parent is null && CortexLocationPathIdentity.IsWindowsVolumeRoot(parent.FullName));
+        }
+    }
+
+    internal static void RequireProtectedAncestor(DirectorySecurity security,bool systemVolume)
+    {
+        // Maintenance and owner execution share the same protected data parents.
+        // The directory and file containing the barrier still use the stricter checks.
+        try
+        {
+            WindowsOwnerAdminLauncher.RequireTrustedAcl(security,directory:true,ancestor:true,
+                stateDataAncestor:true,systemVolume:systemVolume);
+        }
+        catch(AgentOpsException error)when(error.Code=="admin_protected_input_required")
+        {
+            throw new AgentOpsException("maintenance_state_unavailable",inner:error);
         }
     }
     private static void RequireProtectedFile(string path)
