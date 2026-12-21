@@ -67,6 +67,11 @@ public static class CortexPrivilegedCodePath
     }
 
     [SupportedOSPlatform("windows")]
+    internal static bool IsVolumeModifyGrant(FileSystemAccessRule rule) =>
+        rule.IdentityReference.Value == "S-1-5-11" &&
+        rule.FileSystemRights == (FileSystemRights.Modify | FileSystemRights.Synchronize);
+
+    [SupportedOSPlatform("windows")]
     internal static void RequireAncestorAccess(DirectorySecurity security, bool productRoot,
         IReadOnlySet<string> trusted, bool systemVolume = false)
     {
@@ -89,8 +94,7 @@ public static class CortexPrivilegedCodePath
                 // Windows Sandbox grants Authenticated Users Modify on the volume
                 // itself. This grants no DELETE_CHILD, WRITE_DAC or WRITE_OWNER.
                 // Every existing child, including Program Files, was checked above.
-                if (systemVolume && !productRoot && rule.IdentityReference.Value == "S-1-5-11" &&
-                    rule.FileSystemRights == (FileSystemRights.Modify | FileSystemRights.Synchronize)) continue;
+                if (systemVolume && !productRoot && IsVolumeModifyGrant(rule)) continue;
                 throw new UnauthorizedAccessException("A privileged product ancestor permits replacement by an untrusted principal.");
             }
     }

@@ -10,5 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PegasusCortex.Mcp.Hosting" />
     <InternalsVisibleTo Include="PegasusCortex.Host" />
+    <InternalsVisibleTo Include="PegasusCortex.Setup" />
+    <InternalsVisibleTo Include="Pegasus.AgentOps.Engine" />
   </ItemGroup>
 </Project>

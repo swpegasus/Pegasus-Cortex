@@ -184,6 +184,22 @@ internal static class DataRootRelocationTests
             return security;
         }
         CortexDataParentBoundary.RequireAccess(Safe());
+        var volume = Safe();
+        var authenticated = new SecurityIdentifier("S-1-5-11");
+        volume.AddAccessRule(new FileSystemAccessRule(authenticated, FileSystemRights.Modify, AccessControlType.Allow));
+        CortexDataParentBoundary.RequireAccess(volume, systemVolume: true);
+        Throws<UnauthorizedAccessException>(() => CortexDataParentBoundary.RequireAccess(volume));
+        foreach (var extra in new[] { FileSystemRights.DeleteSubdirectoriesAndFiles, FileSystemRights.ChangePermissions,
+                     FileSystemRights.TakeOwnership })
+        {
+            var excessive = Safe();
+            excessive.AddAccessRule(new FileSystemAccessRule(authenticated, FileSystemRights.Modify | extra, AccessControlType.Allow));
+            Throws<UnauthorizedAccessException>(() => CortexDataParentBoundary.RequireAccess(excessive, systemVolume: true));
+        }
+        var wrongGroup = Safe();
+        wrongGroup.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier("S-1-5-32-545"),
+            FileSystemRights.Modify, AccessControlType.Allow));
+        Throws<UnauthorizedAccessException>(() => CortexDataParentBoundary.RequireAccess(wrongGroup, systemVolume: true));
         foreach (var right in new[] { FileSystemRights.Delete, FileSystemRights.DeleteSubdirectoriesAndFiles,
                      FileSystemRights.ChangePermissions, FileSystemRights.TakeOwnership })
         {

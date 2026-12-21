@@ -18,11 +18,12 @@ internal static class CortexDataParentBoundary
             var attributes = File.GetAttributes(directory.FullName);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 throw new UnauthorizedAccessException("A data parent is absent or redirected.");
-            RequireAccess(directory.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner));
+            var systemVolume = directory.Parent is null && CortexLocationPathIdentity.IsWindowsVolumeRoot(directory.FullName);
+            RequireAccess(directory.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner), systemVolume);
         }
     }
 
-    internal static void RequireAccess(DirectorySecurity security)
+    internal static void RequireAccess(DirectorySecurity security, bool systemVolume = false)
     {
         var trusted = new HashSet<string>(StringComparer.Ordinal) { "S-1-5-18", "S-1-5-32-544" };
         try
@@ -43,6 +44,9 @@ internal static class CortexDataParentBoundary
             // not apply here and cannot enter the protected staging descriptor.
             if (rule.AccessControlType != AccessControlType.Allow ||
                 (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0 || trusted.Contains(rule.IdentityReference.Value)) continue;
+            // The verified Windows volume root cannot itself be removed. The
+            // exact Modify grant has no DELETE_CHILD, WRITE_DAC or WRITE_OWNER.
+            if (systemVolume && CortexPrivilegedCodePath.IsVolumeModifyGrant(rule)) continue;
             if (((uint)rule.FileSystemRights & ((uint)replacement | 0x10000000u)) != 0)
                 throw new UnauthorizedAccessException("A data parent permits replacement by an ordinary principal.");
         }

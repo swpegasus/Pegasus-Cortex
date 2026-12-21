@@ -15,6 +15,23 @@ internal static class OwnerAdminStateBoundaryTests
         RejectPreserving(shared,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(shared,directory:true,stateDataAncestor:true));
         RejectPreserving(shared,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(shared,directory:false,ancestor:true,stateDataAncestor:true));
 
+        const FileSystemRights modify = FileSystemRights.Modify | FileSystemRights.Synchronize;
+        static void AdmitVolume(DirectorySecurity acl) =>
+            WindowsOwnerAdminLauncher.RequireTrustedAcl(acl,directory:true,ancestor:true,stateDataAncestor:true,systemVolume:true);
+        var volume=Security(modify,"S-1-5-11");
+        Preserve(volume,()=>AdmitVolume(volume));
+        RejectPreserving(volume,()=>AdmitStateAncestor(volume));
+        RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:true,ancestor:true,systemVolume:true));
+        RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:true,stateDataAncestor:true,systemVolume:true));
+        RejectPreserving(volume,()=>WindowsOwnerAdminLauncher.RequireTrustedAcl(volume,directory:false,ancestor:true,stateDataAncestor:true,systemVolume:true));
+        var wrongPrincipal=Security(modify);
+        RejectPreserving(wrongPrincipal,()=>AdmitVolume(wrongPrincipal));
+        foreach(var extra in new[]{FileSystemRights.DeleteSubdirectoriesAndFiles,FileSystemRights.ChangePermissions,FileSystemRights.TakeOwnership})
+        {
+            var excessive=Security(modify | extra,"S-1-5-11");
+            RejectPreserving(excessive,()=>AdmitVolume(excessive));
+        }
+
         foreach(var rights in new[]
         {
             FileSystemRights.CreateFiles|FileSystemRights.CreateDirectories,
@@ -78,7 +95,7 @@ internal static class OwnerAdminStateBoundaryTests
     private static void AdmitStateAncestor(DirectorySecurity security)=>
         WindowsOwnerAdminLauncher.RequireTrustedAcl(security,directory:true,ancestor:true,stateDataAncestor:true);
 
-    private static DirectorySecurity Security(FileSystemRights users)
+    private static DirectorySecurity Security(FileSystemRights users,string sid="S-1-5-32-545")
     {
         // Raw ACE masks keep generic-rights vectors intact instead of relying
         // on FileSystemAccessRule's public enum validation/normalization.
@@ -86,7 +103,7 @@ internal static class OwnerAdminStateBoundaryTests
         var acl=new RawAcl(GenericAcl.AclRevision,3);
         acl.InsertAce(0,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,(int)FileSystemRights.FullControl,new SecurityIdentifier("S-1-5-18"),false,null));
         acl.InsertAce(1,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,(int)FileSystemRights.FullControl,owner,false,null));
-        acl.InsertAce(2,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,unchecked((int)users),new SecurityIdentifier("S-1-5-32-545"),false,null));
+        acl.InsertAce(2,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,unchecked((int)users),new SecurityIdentifier(sid),false,null));
         var raw=new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent|ControlFlags.DiscretionaryAclProtected,owner,owner,null,acl);
         var bytes=new byte[raw.BinaryLength];raw.GetBinaryForm(bytes,0);
         var security=new DirectorySecurity();security.SetSecurityDescriptorBinaryForm(bytes);

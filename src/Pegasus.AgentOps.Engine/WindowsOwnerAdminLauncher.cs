@@ -6,6 +6,7 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
+using Pegasus.Cortex.Product;
 
 namespace Pegasus.AgentOps.Engine;
 
@@ -120,8 +121,10 @@ internal sealed class WindowsOwnerAdminLauncher(string stateRoot) : IOwnerAdminL
             // replacement admission, where creating a sibling or changing an
             // ancestor's attributes cannot rewrite our existing protected child.
             var privateState = stateRoot is not null && WithinStateRoot(stateRoot, parent.FullName);
+            var dataAncestor = stateRoot is not null && !privateState;
             RequireTrustedAcl(parent.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner),
-                directory: true, ancestor: !privateState, stateDataAncestor: stateRoot is not null && !privateState);
+                directory: true, ancestor: !privateState, stateDataAncestor: dataAncestor,
+                systemVolume: dataAncestor && parent.Parent is null && CortexLocationPathIdentity.IsWindowsVolumeRoot(parent.FullName));
         }
     }
 
@@ -133,7 +136,7 @@ internal sealed class WindowsOwnerAdminLauncher(string stateRoot) : IOwnerAdminL
     }
 
     internal static void RequireTrustedAcl(FileSystemSecurity security, bool directory, bool ancestor = false,
-        bool stateDataAncestor = false)
+        bool stateDataAncestor = false, bool systemVolume = false)
     {
         if (new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl is null ||
             !TrustedWriters.Contains(security.GetOwner(typeof(SecurityIdentifier))?.Value ?? string.Empty))
@@ -148,6 +151,9 @@ internal sealed class WindowsOwnerAdminLauncher(string stateRoot) : IOwnerAdminL
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (rule.AccessControlType != AccessControlType.Allow || (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
+            // Same volume-only rule as Setup. Private state and executable inputs
+            // always retain the full writer checks, even on the system drive.
+            if (dataAncestor && systemVolume && CortexPrivilegedCodePath.IsVolumeModifyGrant(rule)) continue;
             if ((unchecked((uint)rule.FileSystemRights) & forbidden) != 0 && !TrustedWriters.Contains(rule.IdentityReference.Value))
                 throw new AgentOpsException("admin_protected_input_required");
         }
