@@ -628,6 +628,14 @@ $paoExecutable = Join-Path $product $paoRelative
 $publishes = Join-Path $workRoot 'publishes'
 if(-not $FullEightCreateOnly){New-Item -ItemType Directory -Path $publishes -ErrorAction Stop | Out-Null}
 
+# Only the separately pinned historical diagnostic and maintenance profiles
+# use the split layout. Every new kit takes all eight roles from one build.
+$rootPrograms = -not ($FullEightCreateOnly -or $ownerAdminReuse)
+if ($rootPrograms) {
+    . (Join-Path $PSScriptRoot 'CortexRootPrograms.ps1')
+    $roles = @(Publish-CortexRootPrograms -Product $product -Work $publishes -DotNetPath $DotNetPath -ReleaseVersion $releaseVersion)
+    if ($roles.Count -ne 8) { throw 'The Windows program inventory is incomplete.' }
+} else {
 if($FullEightCreateOnly){
     Invoke-Publish -Project (Join-Path $root 'src\Pegasus.AgentOps.ProcessHost\Pegasus.AgentOps.ProcessHost.csproj') -Destination (Join-Path $publishes 'process-host') -ExpectedFile 'Pegasus.AgentOps.ProcessHost.exe'
     Invoke-Publish -Project (Join-Path $root 'src\Pegasus.AgentOps.UiHost\Pegasus.AgentOps.UiHost.csproj') -Destination (Join-Path $publishes 'ui-host') -ExpectedFile 'Pegasus.AgentOps.UiHost.exe'
@@ -682,6 +690,9 @@ if(-not $ownerAdminReuse)
 {
 Invoke-Publish -Project (Join-Path $root 'src\PegasusCortex.Setup\PegasusCortex.Setup.csproj') -Destination (Join-Path $publishes 'setup') -ExpectedFile 'PegasusCortex.Setup.exe' -SingleFile
 Merge-TreeExact -Source (Join-Path $publishes 'setup') -Destination $product
+}
+}
+if (-not $ownerAdminReuse) {
 if ($FullEightCreateOnly) {
     [Pegasus.Cortex.InstallerBuild.CortexUnifiedProductBridge]::CreateProductChild($script:fullEightInputs, 'installer')
 } else {
@@ -697,7 +708,9 @@ foreach ($deploymentFile in @(
 }
 if($ownerAdminReuse){Copy-CortexOwnerAdminReusedRoles -BaselineRoot $baseline -ProductRoot $product -Inventory $reuseInventory}
 
-$requiredEntrypoints = @(
+$requiredEntrypoints = if ($rootPrograms) {
+    foreach ($row in $roles) { Join-Path $product $row.relativePath }
+} else { @(
     (Join-Path $product 'PegasusCortex.exe'),
     (Join-Path $semantics 'PegasusCortex.exe'),
     (Join-Path $hostPayload 'PegasusCortex.Host.exe'),
@@ -705,7 +718,7 @@ $requiredEntrypoints = @(
     $paoExecutable,
     (Join-Path $hostPayload 'Pegasus.AgentOps.ProcessHost.exe'),
     (Join-Path $ui 'Pegasus.AgentOps.UiHost.exe'),
-    $setupExecutable)
+    $setupExecutable) }
 foreach ($entrypoint in $requiredEntrypoints) {
     if (-not (Test-Path -LiteralPath $entrypoint -PathType Leaf)) {
         throw "A unified product entrypoint is absent: '$entrypoint'."
@@ -801,6 +814,7 @@ $catalogDirectory = Join-Path $product "manifests\releases\$releaseVersion"
 if($FullEightCreateOnly){[Pegasus.Cortex.InstallerBuild.CortexUnifiedProductBridge]::CreateProductChild($script:fullEightInputs,('manifests/releases/'+$releaseVersion))}
 else{New-Item -ItemType Directory -Path $catalogDirectory -ErrorAction Stop | Out-Null}
 $catalogPath = Join-Path $catalogDirectory 'product-catalog.v1.json'
+if (-not $rootPrograms) {
 $roles = @(
     [ordered]@{ role='mcp'; component='semantics'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\semantics\PegasusCortex.exe')); relativePath='bin/semantics/PegasusCortex.exe' },
     [ordered]@{ role='host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\host\PegasusCortex.Host.exe')); relativePath='bin/host/PegasusCortex.Host.exe' },
@@ -810,6 +824,7 @@ $roles = @(
     [ordered]@{ role='ui-host'; component='execution'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'bin\ui\Pegasus.AgentOps.UiHost.exe')); relativePath='bin/ui/Pegasus.AgentOps.UiHost.exe' },
     [ordered]@{ role='launcher'; component='launcher'; componentVersion=(Get-CortexComponentVersion (Join-Path $product 'PegasusCortex.exe')); relativePath='PegasusCortex.exe' },
     [ordered]@{ role='setup'; component='installer'; componentVersion=(Get-CortexComponentVersion $setupExecutable); relativePath=$setupRelative })
+}
 $modules = @(
     [ordered]@{
         moduleId='core.bootstrap'; kind='core'; moduleVersion=$releaseVersion; required=$true; statePolicy='none';

@@ -16,17 +16,7 @@ internal sealed class CortexProcessorPolicyControl:ICortexProcessorPolicyControl
 {
     internal static CortexProcessorSettings ReadCurrent()=>CortexProcessorPolicy.ReadForInstallRoot(ResolveInstalledHost().Root);
 
-    private static (string Root,string Host) ResolveInstalledHost()
-    {
-        var host=Path.GetFullPath(Environment.ProcessPath??throw new InvalidDataException("The installed Host path is unavailable."));
-        var root=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(host)!,"..",".."));
-        var expected=Path.Combine(root,CortexProductCatalogV1.StableRolePaths["host"].Replace('/',Path.DirectorySeparatorChar));
-        if(!StringComparer.OrdinalIgnoreCase.Equals(host,expected))
-            throw new InvalidDataException("Processor settings must be saved by the installed Cortex Host.");
-        CortexPrivilegedCodePath.RequireProtectedImage(root,host);
-        _=CortexDataLocation.ResolveMachineDataRoot(root);
-        return (root,host);
-    }
+    private static (string Root,string Host) ResolveInstalledHost() => CortexMcpSettingsControl.ResolveInstalledHost();
 
     public async Task<CortexProcessorSaveResult> SaveAsync(CortexProcessorSettings settings,CancellationToken cancellationToken)
     {

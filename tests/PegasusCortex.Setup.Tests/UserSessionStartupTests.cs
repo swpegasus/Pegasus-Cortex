@@ -193,7 +193,7 @@ internal static class UserSessionStartupTests
         Directory.CreateDirectory(Path.Combine(legacy,"install"));
         try
         {
-            var roles=CortexProductCatalogV1.StableRolePaths.Select(entry=>new CortexProductRoleV1(entry.Key,
+            var roles=CortexProductCatalogV1.LegacyRolePaths.Select(entry=>new CortexProductRoleV1(entry.Key,
                 entry.Key switch { "mcp"=>"semantics","launcher"=>"launcher","setup"=>"installer",_=>"execution" },
                 Release,entry.Value)).ToArray();
             var catalog=CortexProductCatalogV1.Create(Release,1,1,1,roles);

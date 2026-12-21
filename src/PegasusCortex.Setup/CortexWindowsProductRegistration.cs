@@ -269,8 +269,11 @@ public static class CortexWindowsProductRegistration
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Cortex update admission requires Windows.");
+        var relative = File.Exists(layout.ActiveCatalogPath)
+            ? CortexProductCatalogV1.ReadInstalledUpgradeSource(layout.ActiveCatalogPath).Roles.Single(item => item.Role == "service").RelativePath
+            : CortexProductCatalogV1.StableRolePaths["service"];
         _ = ServiceRegistration.RequireOwned(CortexProductIdentity.ServiceName,
-            Path.Combine(layout.InstallRoot, CortexProductCatalogV1.StableRolePaths["service"].Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(layout.InstallRoot, relative.Replace('/', Path.DirectorySeparatorChar)),
             requireStopped: true);
     }
 

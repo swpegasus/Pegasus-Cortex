@@ -257,7 +257,7 @@ internal static class LifecycleProcessTests
             ["mcp"] = "semantics", ["host"] = "execution", ["service"] = "execution", ["pao"] = "execution",
             ["process-host"] = "execution", ["ui-host"] = "execution", ["launcher"] = "launcher", ["setup"] = "installer"
         };
-        var catalog = CortexProductCatalogV1.Create(release, 1, 2, 1, CortexProductCatalogV1.StableRolePaths.Select(role =>
+        var catalog = CortexProductCatalogV1.Create(release, 1, 2, 1, CortexProductCatalogV1.LegacyRolePaths.Select(role =>
             new CortexProductRoleV1(role.Key, components[role.Key], release, role.Value)).ToArray());
         var directory = Path.Combine(dataRoot ?? Path.Combine(root, "state"), "install");
         Directory.CreateDirectory(directory);

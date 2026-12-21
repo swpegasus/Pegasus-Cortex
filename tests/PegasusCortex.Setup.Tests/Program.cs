@@ -74,10 +74,17 @@ if (args is ["--pao-root-layout-only"])
         var clean = CortexProductCatalogV1.Create(release, 2, 2, 1, roles);
         var legacy = (clean with
         {
-            Roles = roles.Select(role => role.Role == "pao"
-                ? role with { RelativePath = CortexProductCatalogV1.LegacyPaoRelativePath } : role).ToArray()
+            Roles = roles.Select(role => role with { RelativePath = CortexProductCatalogV1.LegacyRolePaths[role.Role] }).ToArray()
         }).Validate();
 
+        foreach (var executable in clean.Roles)
+            Require(CortexSignedProductPackageVerifier.IsFlatServiceFile(executable.RelativePath),
+                "Flat service verification omitted a program executable.");
+        Require(CortexSignedProductPackageVerifier.IsFlatServiceFile("runtimes/win-x64/native/e_sqlite3.dll") &&
+                CortexSignedProductPackageVerifier.IsFlatServiceFile("PegasusCortex.ExecutionService.deps.json") &&
+                CortexSignedProductPackageVerifier.IsFlatServiceFile("docs/unadmitted.DLL") &&
+                !CortexSignedProductPackageVerifier.IsFlatServiceFile("docs/readme.txt"),
+            "Flat service admission lost runtime content or included unrelated documents.");
         Require(CortexWindowsProductRegistration.ResolvePaoDirectory(layout, clean) == layout.InstallRoot,
             "Clean PAO did not select the product root.");
         Require(CortexWindowsProductRegistration.ResolvePaoDirectory(layout, legacy) == layout.BinDirectory,

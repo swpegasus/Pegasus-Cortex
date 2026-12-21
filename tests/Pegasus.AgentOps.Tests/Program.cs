@@ -1749,10 +1749,17 @@ static async Task TrayWinFormsSmokeAsync()
 
 static Task UiHostResolutionAsync()
 {
-    using var temp=new TempRoot();var host=Directory.CreateDirectory(Path.Combine(temp.Path,"execution","host")).FullName;var ui=Directory.CreateDirectory(Path.Combine(temp.Path,"execution","ui")).FullName;
+    using var temp=new TempRoot();var host=Directory.CreateDirectory(Path.Combine(temp.Path,"bin","host")).FullName;var ui=Directory.CreateDirectory(Path.Combine(temp.Path,"bin","ui")).FullName;
     File.WriteAllText(Path.Combine(host,"Pegasus.AgentOps.UiHost.exe"),"incomplete-nearer-apphost");
     foreach(var name in new[]{"Pegasus.AgentOps.UiHost.exe","Pegasus.AgentOps.UiHost.dll","Pegasus.AgentOps.UiHost.deps.json","Pegasus.AgentOps.UiHost.runtimeconfig.json","AutoItX3_x64.dll"})File.WriteAllText(Path.Combine(ui,name),name);
-    Equal(Path.Combine(ui,"Pegasus.AgentOps.UiHost.exe"),UiAutomationClient.ResolveHost(host));
+    Equal(Path.Combine(ui,"Pegasus.AgentOps.UiHost.exe"),UiAutomationClient.ResolveHost(temp.Path,
+        ServiceStartupPathTests.Catalog(Pegasus.Cortex.Product.CortexProductCatalogV1.LegacyRolePaths)));
+    try
+    {
+        _=UiAutomationClient.ResolveHost(temp.Path,ServiceStartupPathTests.Catalog(Pegasus.Cortex.Product.CortexProductCatalogV1.StableRolePaths));
+        throw new InvalidOperationException("Flat UI role silently redirected to an alternate installation.");
+    }
+    catch(UiAutomationException) { }
     return Task.CompletedTask;
 }
 

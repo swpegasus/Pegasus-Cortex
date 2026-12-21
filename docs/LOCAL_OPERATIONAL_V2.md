@@ -70,10 +70,7 @@ the listener or an actual client connection is ready.
 
 All owned projects target `net10.0` and build from the `10.0.400` SDK baseline
 pinned by `global.json`; `latestPatch` permits only servicing-patch roll-forward
-within that feature band. Release evidence records the actual selected SDK. The
-Windows application and stable launcher are published
-self-contained, so the installed product does not depend on a separately
-maintained machine-wide .NET runtime.
+within that feature band. Release evidence records the actual selected SDK. The clean Windows x64 kit uses the shared .NET 10 frameworks provisioned by Cerebral Setup.
 
 ## MCP surface
 
@@ -549,8 +546,7 @@ are never deleted implicitly.
 - Immutable program roles: `<InstallRoot>\bin\semantics`, `bin\host`,
   `bin\service`, and `bin\ui`; the typed CLI is `<InstallRoot>\bin\pao.exe`.
 - Active product catalog: `<DataRoot>\install\active.v1.json`
-- V2 SQLite: `<DataRoot>\users\<owner-SID>\cortex\data\cortex-v2.db`
-- Preserved V1 SQLite: `<DataRoot>\users\<owner-SID>\cortex\data\cortex.db`
+- Clean Windows program layout uses `<InstallRoot>` for all eight roles, including `<InstallRoot>\pao.exe`. Existing split layouts use their own complete catalog.
 - Online backups: `<DataRoot>\users\<owner-SID>\cortex\backups`
 - Per-user offline catalog:
   `<DataRoot>\users\<owner-SID>\config\offline-projects.json`

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Pegasus.Cortex.Product;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -33,7 +34,8 @@ internal static class UiAutomationClient
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromSeconds(30))
             throw new UiAutomationException("invalid", "tmo", "Use a timeout from 1 through 30 seconds.");
 
-        var host = ResolveHost();
+        var root = CortexProductLayout.ResolveExecution().InstallRoot;
+        var host = ResolveHost(root, CortexProductCatalogV1.ReadForInstallRoot(root));
         var bytes = JsonSerializer.SerializeToUtf8Bytes(request, Json);
         if (bytes.Length is < 2 or > MaxRequestBytes)
         {
@@ -123,33 +125,24 @@ internal static class UiAutomationClient
         }
     }
 
-    internal static string ResolveHost(string? baseDirectory = null)
+    internal static string ResolveHost(string installRoot, CortexProductCatalogV1 catalog)
     {
-        baseDirectory = Path.GetFullPath(baseDirectory ?? AppContext.BaseDirectory);
-        var candidates = new[]
+        var candidate = catalog.RolePath(installRoot, "ui-host");
+        var directory = Path.GetDirectoryName(candidate)!;
+        var stem = Path.Combine(directory, Path.GetFileNameWithoutExtension(candidate));
+        var requiredPayload = new[]
         {
-            Path.Combine(baseDirectory, "Pegasus.AgentOps.UiHost.exe"),
-            Path.GetFullPath(Path.Combine(baseDirectory, "..", "ui", "Pegasus.AgentOps.UiHost.exe"))
+            candidate,
+            stem + ".dll",
+            stem + ".deps.json",
+            stem + ".runtimeconfig.json",
+            Path.Combine(directory, "AutoItX3_x64.dll")
         };
-        foreach (var candidate in candidates)
-        {
-            var directory = Path.GetDirectoryName(candidate)!;
-            var stem = Path.Combine(directory, Path.GetFileNameWithoutExtension(candidate));
-            var requiredPayload = new[]
-            {
-                candidate,
-                stem + ".dll",
-                stem + ".deps.json",
-                stem + ".runtimeconfig.json",
-                Path.Combine(directory, "AutoItX3_x64.dll")
-            };
-            if (requiredPayload.Any(path =>
-                    !File.Exists(path) || Directory.Exists(path) ||
-                    (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
-                continue;
-            return Path.GetFullPath(candidate);
-        }
-        throw new UiAutomationException("ui_unavailable", remedy: "Repair Cortex so one complete product-local x64 UI host payload is present beside the tray or in the adjacent UI directory.");
+        if (requiredPayload.Any(path =>
+                !File.Exists(path) || Directory.Exists(path) ||
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+            throw new UiAutomationException("ui_unavailable", remedy: "Repair the x64 UI host selected by the installed Cortex catalog.");
+        return candidate;
     }
 
     private static Process StartHost(string path)

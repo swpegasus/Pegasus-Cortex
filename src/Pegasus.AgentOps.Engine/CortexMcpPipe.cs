@@ -133,7 +133,7 @@ public static class CortexMcpPipe
         var owner = LocalIdentity.Current();
         var pipeName = CortexProductIdentity.UserMcpPipe(owner.Session);
         var layout = CortexProductLayout.ResolveExecution();
-        var hostPath = Path.Combine(layout.InstallRoot, "bin", "host", "PegasusCortex.Host.exe");
+        var hostPath = CortexProductCatalogV1.ReadForInstallRoot(layout.InstallRoot).RolePath(layout.InstallRoot, "host");
         NamedPipeClientStream pipe;
         try { pipe = await ConnectAsync(pipeName, owner, hostPath, cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

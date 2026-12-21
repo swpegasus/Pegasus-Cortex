@@ -32,6 +32,7 @@ var tests = new (string Name, Action Body)[]
     ("registered_data_location", RegisteredDataLocation),
     ("privileged_sid_rejected", PrivilegedSidRejected),
     ("catalog_requires_all_roles", CatalogRequiresAllRoles),
+    ("catalog_requires_complete_windows_layout", CatalogRequiresCompleteWindowsLayout),
     ("catalog_rejects_state_inventory", CatalogRejectsStateInventory),
     ("catalog_accepts_independent_component_versions", CatalogAcceptsIndependentComponentVersions),
     ("catalog_accepts_legacy_without_modules", CatalogAcceptsLegacyWithoutModules),
@@ -207,6 +208,51 @@ static void RegisteredDataLocation()
         if (Directory.Exists(data)) Directory.Delete(data);
         Directory.Delete(root);
     }
+}
+
+static void CatalogRequiresCompleteWindowsLayout()
+{
+    const string release = "2.2026.12.13.23.54.A";
+    var legacy = Roles();
+    var flat = legacy.Select(role => role with { RelativePath = CortexProductCatalogV1.StableRolePaths[role.Role] }).ToArray();
+    if (flat.Any(role => role.RelativePath.Contains('/')) ||
+        flat.Single(role => role.Role == "mcp").RelativePath != "PegasusCortex.Semantics.exe")
+        throw new InvalidOperationException("The default catalog does not use the exact flat adapter.");
+    var root = Path.Combine(Path.GetTempPath(), "pcx-role-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(Path.Combine(root, "install"));
+    try
+    {
+        var path = Path.Combine(root, "install", "active.v1.json");
+        var current = CortexProductCatalogV1.Create(release, 2, 2, 1, flat);
+        var old = CortexProductCatalogV1.Create(release, 2, 2, 1, legacy);
+        var intermediate = CortexProductCatalogV1.Create(release, 2, 2, 1, legacy.Select(role =>
+            role.Role is "pao" or "setup" ? role with { RelativePath = CortexProductCatalogV1.StableRolePaths[role.Role] } : role).ToArray());
+        foreach (var catalog in new[] { current, old, intermediate })
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(catalog, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            var selected = CortexProductCatalogV1.ReadActive(root);
+            foreach (var role in catalog.Roles)
+                if (selected.RolePath(root, role.Role) != Path.Combine(root, role.RelativePath.Replace('/', Path.DirectorySeparatorChar)))
+                    throw new InvalidOperationException("The installed role did not follow its own catalog.");
+        }
+
+        for (var i = 0; i < legacy.Length; i++)
+        {
+            if (legacy[i].RelativePath == flat[i].RelativePath) continue;
+            foreach (var (source, swap) in new[] { (legacy, flat), (flat, legacy) })
+            {
+                var mixed = source.ToArray();
+                mixed[i] = swap[i];
+                try
+                {
+                    _ = CortexProductCatalogV1.Create(release, 2, 2, 1, mixed);
+                    throw new InvalidOperationException("A mixed layout was accepted for " + mixed[i].Role);
+                }
+                catch (InvalidDataException) { }
+            }
+        }
+    }
+    finally { Directory.Delete(root, recursive: true); }
 }
 
 static void CatalogRequiresAllRoles()

@@ -10,10 +10,15 @@ for ($path=$root; $path; $path=[IO.Path]::GetDirectoryName($path)) {
 }
 $verified=& (Join-Path $PSScriptRoot 'signing\Test-PegasusSignedPackage.ps1') `
     -PackageRoot $root -Role product -ReleaseVersion $ReleaseVersion
-$semantics=Join-Path $root 'bin\semantics\PegasusCortex.exe'
+$catalog = Get-Content -Raw -LiteralPath (Join-Path $root "manifests\releases\$ReleaseVersion\product-catalog.v1.json") | ConvertFrom-Json
+$entry = @($catalog.roles | Where-Object role -ceq 'mcp')
+if ($entry.Count -ne 1 -or $entry[0].relativePath -cnotin @('PegasusCortex.Semantics.exe','bin/semantics/PegasusCortex.exe')) {
+    throw 'The signed candidate does not identify one supported semantic executable.'
+}
+$semantics=Join-Path $root $entry[0].relativePath
 $version=& $semantics version
 if ($LASTEXITCODE -ne 0 -or $version -cne $ReleaseVersion) { throw 'Actual semantic candidate version mismatch.' }
-$pack=Join-Path $root 'bin\semantics\asset-packs\chat-icons'
+$pack=Join-Path (Split-Path -Parent $semantics) 'asset-packs\chat-icons'
 if (-not (Test-Path -LiteralPath $pack -PathType Container)) { throw 'Frozen icon pack absent.' }
 $catalogPin='04aa6881acc2f65edab2c046409cb87f71e932081fb0ac21bea9f2f526aa0011'
 $files=[Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
@@ -32,7 +37,6 @@ if (-not $iconReceipt.ok -or $iconReceipt.icons -ne 11) { throw 'Frozen icon cou
 
 # Local discovery/help only: no installed host dispatch, semantic write, job,
 # service/tray launch, signing/trust mutation or database path override.
-$catalog = Get-Content -Raw -LiteralPath (Join-Path $root "manifests\releases\$ReleaseVersion\product-catalog.v1.json") | ConvertFrom-Json
 $paoRoles = @($catalog.roles | Where-Object role -ceq 'pao')
 if ($paoRoles.Count -ne 1 -or $paoRoles[0].relativePath -cnotin @('pao.exe', 'bin/pao.exe')) {
     throw 'The signed candidate does not identify one supported PAO executable.'

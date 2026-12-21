@@ -375,7 +375,7 @@ internal sealed class CortexFirstRunCompletion : IAsyncDisposable
             if (!SamePath(installed.Root, layout.InstallRoot) || layout.OwnerSid != identity.User?.Value ||
                 new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator) || Process.GetCurrentProcess().SessionId <= 0)
                 throw new UnauthorizedAccessException();
-            setup ??= Path.Combine(installed.Root, CortexProductCatalogV1.StableRolePaths["setup"].Replace('/', Path.DirectorySeparatorChar));
+            setup ??= CortexProductCatalogV1.ReadActive(layout.DataRoot).RolePath(installed.Root, "setup");
             CortexPrivilegedCodePath.RequireProtectedImage(installed.Root, setup);
             using var held = new FileStream(setup, FileMode.Open, FileAccess.Read, FileShare.Read);
             var hash = Convert.ToHexStringLower(SHA256.HashData(held));

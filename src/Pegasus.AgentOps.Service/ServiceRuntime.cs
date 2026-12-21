@@ -278,24 +278,22 @@ internal sealed class ServiceConfigurationException(string code,string? entry=nu
 
 internal static class ServiceRuntime
 {
-    internal static string? ResolveServiceExitHostExecutable(ServiceConfiguration configuration) =>
-        ResolveServiceExitHostExecutable(configuration,AppContext.BaseDirectory,
-            CortexDataLocation.ResolveMachineDataRoot,CortexPrivilegedCodePath.RequireProtectedImage);
-
     // The service needs a code identity, not an owner's storage layout. In
     // particular, constructing a legacy user layout before applying the machine
     // data binding can walk private leaves that LocalSystem must not inspect.
-    internal static string? ResolveServiceExitHostExecutable(ServiceConfiguration configuration,
+    internal static (string Root,string? Host) ResolveServiceRoles(ServiceConfiguration configuration,
         string serviceDirectory,Func<string,string> resolveMachineDataRoot,
-        Action<string,string> requireProtectedImage)
+        Action<string,string> requireProtectedImage,CortexProductCatalogV1? catalog)
     {
-        if(configuration.IsFixture)return configuration.UserHostExecutable;
+        if(configuration.IsFixture)return (serviceDirectory,configuration.UserHostExecutable);
+        ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(resolveMachineDataRoot);
         ArgumentNullException.ThrowIfNull(requireProtectedImage);
         if(!Path.IsPathFullyQualified(serviceDirectory))throw new InvalidDataException("The executing service directory is not absolute.");
         var directory=Path.TrimEndingDirectorySeparator(Path.GetFullPath(serviceDirectory));
-        var installRoot=Path.GetFullPath(Path.Combine(directory,"..",".."));
-        var serviceRelative=CortexProductCatalogV1.StableRolePaths["service"].Replace('/',Path.DirectorySeparatorChar);
+        var serviceRelative=catalog.Validate().Roles.Single(item=>item.Role=="service").RelativePath.Replace('/',Path.DirectorySeparatorChar);
+        var installRoot=Path.GetDirectoryName(serviceRelative) is { Length: > 0 }
+            ? Path.GetFullPath(Path.Combine(directory,"..","..")) : directory;
         if(!StringComparer.OrdinalIgnoreCase.Equals(directory,Path.GetDirectoryName(Path.Combine(installRoot,serviceRelative))))
             throw new InvalidDataException("The executing service is outside its stable product role.");
 
@@ -304,14 +302,11 @@ internal static class ServiceRuntime
         var dataRoot=resolveMachineDataRoot(installRoot);
         if(!StringComparer.OrdinalIgnoreCase.Equals(configuration.StateRoot,Path.Combine(dataRoot,"service")))
             throw new InvalidDataException("The service state does not match the registered Cortex data root.");
-        var host=Path.GetFullPath(Path.Combine(installRoot,
-            CortexProductCatalogV1.StableRolePaths["host"].Replace('/',Path.DirectorySeparatorChar)));
-        if(host.Length>CortexProductLayout.MaximumWindowsPathCharacters)
-            throw new PathTooLongException("The installed Cortex Host path exceeds the product path budget.");
+        var host=catalog.RolePath(installRoot,"host");
         // Reuse protected code ownership, containment and no-reparse admission;
         // selecting external mutable data never relaxes the installed image.
         requireProtectedImage(installRoot,host);
-        return host;
+        return (installRoot,host);
     }
 
     public static async Task RunAsync(ServiceConfiguration configuration,bool crashAfterTray,CancellationToken cancellationToken,
@@ -321,9 +316,13 @@ internal static class ServiceRuntime
         // Interactive application lifetime belongs to the signed-in user host;
         // constructing its manager in session 0 is both an authority-boundary
         // violation and a deterministic startup failure.
+        var catalog=configuration.IsFixture?null:CortexProductCatalogV1.ReadActive(
+            Path.GetDirectoryName(configuration.StateRoot)??throw new InvalidDataException("Missing Cortex machine data root."));
+        var (installedRoot,exitHost)=ResolveServiceRoles(configuration,AppContext.BaseDirectory,
+            CortexDataLocation.ResolveMachineDataRoot,CortexPrivilegedCodePath.RequireProtectedImage,catalog);
         if(!configuration.IsFixture)
         {
-            var processors=CortexProcessorPolicy.ApplyForInstallRoot(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..")));
+            var processors=CortexProcessorPolicy.ApplyForInstallRoot(installedRoot);
             ServiceStartupTrace.Write(configuration.StateRoot,"processors",processors.Applied?"applied":
                 processors.Supported?"not-applied":"unavailable");
         }
@@ -340,7 +339,6 @@ internal static class ServiceRuntime
             ServiceStartupTrace.Write(configuration.StateRoot,"application-7z","unavailable."+ex.Code);
         }
         var maintenanceMode=configuration.IsFixture?new MaintenanceModeStore(configuration.StateRoot,protect:false):MaintenanceModeStore.OpenReader(requireProvisioned:true);
-        var installedRoot=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..",".."));
         bool ConnectionIsCurrent(CortexMcpConnectionAuthority authority,bool full) =>
             !configuration.IsFixture&&Pegasus.Cortex.Product.CortexMcpConnections.Find(
                 Pegasus.Cortex.Product.CortexMcpConnections.ReadForInstallRoot(installedRoot),authority,full) is not null;
@@ -371,13 +369,13 @@ internal static class ServiceRuntime
         using var ownerAdminLifetime=ownerAdmin;
         await using var broker=new AuthenticatedServiceBroker(configuration.StateRoot,configuration.OwnerSid,ConnectionIsCurrent,crashAfterTray,null,(request,ct)=>systemEngine.ExecuteAuthenticatedFrozenDirectAsync(request,ct),applicationCredentials,ownerAdmin,maintenanceMode,maintenanceInitialization,residentApplicationAuthorization:ApplicationIsCurrent);
         broker.SetServiceExitProbe(systemEngine.InspectExitIssueAsync,
-            ResolveServiceExitHostExecutable(configuration),stopApplication);
+            exitHost,stopApplication);
         // HTTPS belongs to this service only when the persisted startup owner
         // explicitly selects it. The dispatcher relays to the ordinary Host;
         // this direct-only Engine never acquires semantic storage or user keys.
         await using var sharedMcp = configuration.IsFixture ? null :
             await CortexMcpHostController.StartForInstallRootAsync(
-                Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","..")),
+                installedRoot,
                 CortexMcpOwner.Service,
                 _ => Task.FromResult<Pegasus.SharedMcp.IMcpDispatcher>(new CortexServiceMcpDispatcher(broker)),
                 cancellationToken);

@@ -1,0 +1,7 @@
+<Project>
+  <!-- Keep the same SDK analyzer and locked ILLink dependency as these three
+       projects' standalone publish profile, including transitive restores. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'pao' Or '$(MSBuildProjectName)' == 'PegasusCortex.Launcher' Or '$(MSBuildProjectName)' == 'PegasusCortex.Setup'">
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+</Project>

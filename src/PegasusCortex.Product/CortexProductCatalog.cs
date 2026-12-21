@@ -74,15 +74,37 @@ public sealed record CortexProductCatalogV1(
     public static readonly IReadOnlyDictionary<string, string> StableRolePaths =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["mcp"] = "PegasusCortex.Semantics.exe",
+            ["host"] = "PegasusCortex.Host.exe",
+            ["service"] = "PegasusCortex.ExecutionService.exe",
+            ["pao"] = "pao.exe",
+            ["process-host"] = "Pegasus.AgentOps.ProcessHost.exe",
+            ["ui-host"] = "Pegasus.AgentOps.UiHost.exe",
+            ["launcher"] = "PegasusCortex.exe",
+            ["setup"] = "PegasusCortex.Setup.exe"
+        }.AsReadOnly();
+
+    // PAO and Setup moved together before the remaining five roles. Match
+    // whole generations, never independent per-role compatibility aliases.
+    public static readonly IReadOnlyDictionary<string, string> LegacyRolePaths =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
             ["mcp"] = "bin/semantics/PegasusCortex.exe",
             ["host"] = "bin/host/PegasusCortex.Host.exe",
             ["service"] = "bin/service/PegasusCortex.ExecutionService.exe",
-            ["pao"] = "pao.exe",
+            ["pao"] = LegacyPaoRelativePath,
             ["process-host"] = "bin/host/Pegasus.AgentOps.ProcessHost.exe",
             ["ui-host"] = "bin/ui/Pegasus.AgentOps.UiHost.exe",
             ["launcher"] = "PegasusCortex.exe",
-            ["setup"] = "PegasusCortex.Setup.exe"
-        };
+            ["setup"] = "installer/PegasusCortex.Setup.exe"
+        }.AsReadOnly();
+
+    private static readonly IReadOnlyDictionary<string, string> RootUtilitiesRolePaths =
+        new Dictionary<string, string>(LegacyRolePaths, StringComparer.Ordinal)
+        {
+            ["pao"] = StableRolePaths["pao"],
+            ["setup"] = StableRolePaths["setup"]
+        }.AsReadOnly();
 
     public static CortexProductCatalogV1 Create(
         string releaseVersion,
@@ -135,6 +157,8 @@ public sealed record CortexProductCatalogV1(
                 CortexProductIdentity.PaoSchema.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 PaoSchema.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
+        if (StateSchemas is null)
+            throw new InvalidDataException("The unified Cortex product state schemas are missing.");
         var applicationAuthorizationIsValid = StateSchemas.ApplicationAuthorization >= 1 ||
             allowLegacyApplicationAuthorizationOmission && StateSchemas.ApplicationAuthorization == 0;
         if (Contract != CortexProductIdentity.CatalogContract ||
@@ -153,16 +177,17 @@ public sealed record CortexProductCatalogV1(
             throw new InvalidDataException("The unified Cortex product catalog identity is invalid.");
         }
 
+        if (Roles is null)
+            throw new InvalidDataException("The unified Cortex product catalog is incomplete.");
         var coordinates = new HashSet<string>(StringComparer.Ordinal);
         foreach (var role in Roles)
         {
-            if (string.IsNullOrWhiteSpace(role.Role) ||
+            if (role is null || string.IsNullOrWhiteSpace(role.Role) ||
                 !coordinates.Add(role.Role) ||
                 !RoleComponents.TryGetValue(role.Role, out var expectedComponent) ||
                 !string.Equals(role.Component, expectedComponent, StringComparison.Ordinal) ||
                 !CortexProductIdentity.IsReleaseVersion(role.ComponentVersion) ||
-                !IsSafeImmutableRelativePath(role.RelativePath) ||
-                !HasAdmittedRolePath(role, allowLegacyVersionedRolePaths))
+                !IsSafeImmutableRelativePath(role.RelativePath))
             {
                 throw new InvalidDataException("The unified Cortex product role inventory is invalid.");
             }
@@ -172,6 +197,9 @@ public sealed record CortexProductCatalogV1(
             if (!coordinates.Contains(required))
                 throw new InvalidDataException($"The unified Cortex product catalog is missing role '{required}'.");
         }
+        if (!Matches(StableRolePaths) && !Matches(LegacyRolePaths) && !Matches(RootUtilitiesRolePaths) &&
+            !(allowLegacyVersionedRolePaths && Roles.All(HasVersionedRolePath)))
+            throw new InvalidDataException("The Cortex roles do not form one complete supported product layout.");
         if (Modules is not null)
             CortexProductModuleValidation.Validate(Modules, coordinates);
         return this;
@@ -245,33 +273,47 @@ public sealed record CortexProductCatalogV1(
             !string.Equals(value, "state", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool HasAdmittedRolePath(
-        CortexProductRoleV1 role,
-        bool allowLegacyVersionedRolePaths)
-    {
-        if (StableRolePaths.TryGetValue(role.Role, out var stable) &&
-            string.Equals(role.RelativePath, stable, StringComparison.Ordinal))
-        {
-            return true;
-        }
-        // Existing signed packages keep their exact Setup and PAO paths.
-        if (role.Role == "setup" && role.RelativePath == "installer/PegasusCortex.Setup.exe" ||
-            role.Role == "pao" && role.RelativePath == LegacyPaoRelativePath)
-            return true;
-        if (!allowLegacyVersionedRolePaths)
-            return false;
+    private bool Matches(IReadOnlyDictionary<string, string> paths) =>
+        Roles.All(role => role.RelativePath == paths[role.Role]);
 
-        var legacy = role.Role switch
+    private static bool HasVersionedRolePath(CortexProductRoleV1 role) =>
+        role.RelativePath == (role.Role switch
         {
             "mcp" => $"versions/semantics/{role.ComponentVersion}/PegasusCortex.exe",
             "host" => $"versions/execution/{role.ComponentVersion}/host/PegasusCortex.Host.exe",
             "service" => $"versions/execution/{role.ComponentVersion}/service/PegasusCortex.ExecutionService.exe",
             "process-host" => $"versions/execution/{role.ComponentVersion}/host/Pegasus.AgentOps.ProcessHost.exe",
             "ui-host" => $"versions/execution/{role.ComponentVersion}/ui/Pegasus.AgentOps.UiHost.exe",
-            "launcher" => "PegasusCortex.exe",
-            _ => string.Empty
-        };
-        return string.Equals(role.RelativePath, legacy, StringComparison.Ordinal);
+            _ => LegacyRolePaths[role.Role]
+        });
+
+    public static CortexProductCatalogV1 ReadActive(string dataRoot)
+    {
+        var root = CortexProductLayout.RequireCanonicalAbsoluteDirectory(dataRoot, nameof(dataRoot));
+        var path = Path.Combine(root, "install", "active.v1.json");
+        if (path.Length > CortexProductLayout.MaximumWindowsPathCharacters)
+            throw new PathTooLongException("The active Cortex catalog exceeds the supported path length.");
+        CortexProductLayout.RejectExistingReparseComponents(path);
+        using var stream = File.OpenRead(path);
+        if (stream.Length is < 1 or > 4 * 1024 * 1024)
+            throw new InvalidDataException("The active Cortex catalog is empty or oversized.");
+        var bytes = new byte[(int)stream.Length];
+        stream.ReadExactly(bytes);
+        try { return Deserialize(bytes).Validate(); }
+        catch (JsonException ex) { throw new InvalidDataException("The active Cortex catalog is malformed.", ex); }
+    }
+
+    public static CortexProductCatalogV1 ReadForInstallRoot(string installRoot) =>
+        ReadActive(CortexDataLocation.ResolveMachineDataRoot(installRoot));
+
+    public string RolePath(string installRoot, string role)
+    {
+        var root = CortexProductLayout.RequireCanonicalAbsoluteDirectory(installRoot, nameof(installRoot));
+        var selected = Validate().Roles.Single(item => item.Role == role);
+        var path = Path.Combine(root, selected.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+        if (path.Length > CortexProductLayout.MaximumWindowsPathCharacters)
+            throw new PathTooLongException("The selected Cortex executable exceeds the supported path length.");
+        return path;
     }
 }
 

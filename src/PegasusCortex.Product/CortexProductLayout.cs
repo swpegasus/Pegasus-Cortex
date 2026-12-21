@@ -174,12 +174,15 @@ public sealed partial record CortexProductLayout(
         {
             var entryPoint = Path.Combine(current.FullName, "PegasusCortex.exe");
             var bin = Path.Combine(current.FullName, "bin");
-            if (!File.Exists(entryPoint) || !Directory.Exists(bin))
+            var semantics = Path.Combine(current.FullName, CortexProductCatalogV1.StableRolePaths["mcp"]);
+            if (!File.Exists(entryPoint) || !(File.Exists(semantics) || Directory.Exists(bin)))
                 continue;
             RejectExistingReparseComponents(entryPoint);
             RejectExistingReparseComponents(bin);
+            RejectExistingReparseComponents(semantics);
             if ((new FileInfo(entryPoint).Attributes & FileAttributes.ReparsePoint) != 0 ||
-                (new DirectoryInfo(bin).Attributes & FileAttributes.ReparsePoint) != 0)
+                (Directory.Exists(bin) && (new DirectoryInfo(bin).Attributes & FileAttributes.ReparsePoint) != 0) ||
+                (File.Exists(semantics) && (new FileInfo(semantics).Attributes & FileAttributes.ReparsePoint) != 0))
                 throw new IOException("The installed Cortex root marker is a reparse point.");
             return RequireCanonicalAbsoluteDirectory(current.FullName, nameof(startDirectory));
         }

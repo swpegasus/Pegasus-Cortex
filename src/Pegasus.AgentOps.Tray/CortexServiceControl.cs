@@ -64,16 +64,15 @@ internal sealed class ElevatedCortexServiceController(
                 return new(false, action, "unknown", "host_path_invalid");
             PathNormalizer.RejectAbsoluteReparseComponents(executable);
             var layout = CortexProductLayout.ResolveCurrent();
-            var expectedHost = Path.Combine(layout.InstallRoot,
-                CortexProductCatalogV1.StableRolePaths["host"].Replace('/', Path.DirectorySeparatorChar));
+            var catalog = CortexProductCatalogV1.ReadActive(layout.DataRoot);
+            var expectedHost = catalog.RolePath(layout.InstallRoot, "host");
             if (!string.Equals(executable, expectedHost, StringComparison.OrdinalIgnoreCase))
                 return new(false, action, "unknown", "host_path_mismatch");
             RequireProtectedImage(layout.InstallRoot, executable);
             string[] arguments;
             if (action == CortexServiceControlAction.Install)
             {
-                executable = Path.Combine(layout.InstallRoot,
-                    CortexProductCatalogV1.StableRolePaths["setup"].Replace('/', Path.DirectorySeparatorChar));
+                executable = catalog.RolePath(layout.InstallRoot, "setup");
                 RequireProtectedImage(layout.InstallRoot, executable);
                 arguments = ["install-execution-service", "--install-root", layout.InstallRoot];
             }
@@ -230,8 +229,8 @@ internal static class WindowsCortexServiceControl
             using var identity = WindowsIdentity.GetCurrent();
             if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 4;
             var layout = CortexProductLayout.ResolveCurrent();
-            var expectedHost = Path.Combine(layout.InstallRoot,
-                CortexProductCatalogV1.StableRolePaths["host"].Replace('/', Path.DirectorySeparatorChar));
+            var catalog = CortexProductCatalogV1.ReadActive(layout.DataRoot);
+            var expectedHost = catalog.RolePath(layout.InstallRoot, "host");
             if (!string.Equals(Environment.ProcessPath, expectedHost, StringComparison.OrdinalIgnoreCase)) return 12;
             ElevatedCortexServiceController.RequireProtectedImage(layout.InstallRoot, expectedHost);
             _ = CortexProcessorPolicy.ApplyForInstallRoot(layout.InstallRoot);
@@ -464,8 +463,7 @@ internal static class WindowsCortexServiceControl
     private static void RequireOwnedConfiguration(ServiceConfiguration configuration)
     {
         var layout = CortexProductLayout.ResolveCurrent();
-        var expected = Path.Combine(layout.InstallRoot,
-            CortexProductCatalogV1.StableRolePaths["service"].Replace('/', Path.DirectorySeparatorChar));
+        var expected = CortexProductCatalogV1.ReadActive(layout.DataRoot).RolePath(layout.InstallRoot, "service");
         if (!string.Equals(configuration.BinaryPath, '"' + expected + '"', StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(configuration.Account, "LocalSystem", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The service name belongs to a different image or account.");

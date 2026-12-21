@@ -20,11 +20,12 @@ public static class CortexResidentRuntime
     {
         var owner = LocalIdentity.Current();
         var product = CortexProductLayout.ResolveCurrent();
+        var catalog = CortexProductCatalogV1.ReadActive(product.DataRoot);
         return new { product = CortexProductIdentity.Product, contract = CortexResidentServer.NativeContract,
             nativePipe = CortexProductIdentity.UserNativePipe(owner.Session), mcpPipe = CortexProductIdentity.UserMcpPipe(owner.Session),
             session = owner.Session, ownerSid = owner.Sid, authentication = "windows-owner-session-and-registered-api-key",
-            hostRelativePath = "bin/host/PegasusCortex.Host.exe", framing = "u16le-major,u16le-minor,i32le-length,utf8-json",
-            expectedHostExecutable = Path.Combine(product.InstallRoot, "bin", "host", "PegasusCortex.Host.exe"),
+            hostRelativePath = catalog.Roles.Single(item => item.Role == "host").RelativePath, framing = "u16le-major,u16le-minor,i32le-length,utf8-json",
+            expectedHostExecutable = catalog.RolePath(product.InstallRoot, "host"),
             credentialDirectory = Path.Combine(product.UserConfigDirectory, "connections"),
             frameMajor = 1, frameMinor = 0, maximumHelloBytes = 4096,
             maximumRequestBytes = CortexResidentServer.RequestBytes, maximumResponseBytes = CortexResidentServer.ResponseBytes,
@@ -73,8 +74,9 @@ public static class CortexResidentRuntime
             UserHostStartup.RequireOpen(maintenance);
             layout.EnsureCreated();
             var product = CortexProductLayout.ResolveCurrent();
+            var semantics = CortexProductCatalogV1.ReadActive(product.DataRoot).RolePath(product.InstallRoot, "mcp");
             var seeded = await CortexLocalProductCommands.ImportStarterCorpusAsync(
-                Path.Combine(product.InstallRoot, "bin", "semantics", "behavior-packs"), true, cancellationToken);
+                Path.Combine(Path.GetDirectoryName(semantics)!, "behavior-packs"), true, cancellationToken);
             if (seeded.ExitCode != 0) throw new InvalidDataException("starter_initialization_failed");
             var profile = new CortexPersonalProfileClient(layout.LogDirectory);
             var research = CortexShadowConfiguration.ReadOwner(layout.ConfigDirectory);
@@ -93,7 +95,7 @@ public static class CortexResidentRuntime
             { await diagnostics.WriteLineAsync("component=assets state=disabled cause=" + error.GetType().Name); }
             var clients = new CortexClientRegistry(Path.Combine(layout.ConfigDirectory, "connections"), owner);
             await BootstrapManagedCodexCredentialAsync(clients,
-                Path.Combine(product.InstallRoot, "bin", "semantics", "PegasusCortex.exe"), diagnostics);
+                semantics, diagnostics);
             await using var execution = new RoutingDispatcher();
             var app = new CortexUnifiedMcpApplication(composition.Application, execution, assets);
             using var semanticLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

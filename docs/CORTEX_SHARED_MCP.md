@@ -14,8 +14,7 @@ requests and never select a Windows execution identity.
 
 The source currently consumes the neutral core through the explicit project
 reference in `PegasusCortex.Mcp.Hosting.csproj`. No published shared package or
-source extraction is implied. Normal self-contained Host and execution-service
-publishes must include the ASP.NET runtime closure. `DevHost` and the optional
+source extraction is implied. The clean Windows Host and execution service use the shared ASP.NET Core 10 framework from the machine installation. `DevHost` and the optional
 STDIO bridge are development tools, not additional installed services.
 
 The public direct STDIO startup is retired in current source: explicit `stdio`

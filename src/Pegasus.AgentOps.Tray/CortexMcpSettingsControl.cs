@@ -166,12 +166,11 @@ internal sealed class CortexMcpSettingsControl : ICortexMcpSettingsController
     internal static (string Root, string Host) ResolveInstalledHost()
     {
         var host = Path.GetFullPath(Environment.ProcessPath ?? throw new InvalidDataException("The installed Host path is unavailable."));
-        var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(host)!, "..", ".."));
-        var expected = Path.Combine(root, CortexProductCatalogV1.StableRolePaths["host"].Replace('/', Path.DirectorySeparatorChar));
+        var root = CortexProductLayout.ResolveExecution().InstallRoot;
+        var expected = CortexProductCatalogV1.ReadForInstallRoot(root).RolePath(root, "host");
         if (!StringComparer.OrdinalIgnoreCase.Equals(host, expected))
-            throw new InvalidDataException("MCP settings must be saved by the installed Cortex Host.");
+            throw new InvalidDataException("Machine settings must be saved by the installed Cortex Host.");
         CortexPrivilegedCodePath.RequireProtectedImage(root, host);
-        _ = CortexDataLocation.ResolveMachineDataRoot(root);
         return (root, host);
     }
 }

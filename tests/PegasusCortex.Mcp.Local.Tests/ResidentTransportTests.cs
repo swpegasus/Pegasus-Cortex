@@ -220,8 +220,12 @@ internal static partial class ResidentTransportTests
                     new Pegasus.Cortex.Product.CortexProductRoleV1(role.Key, components[role.Key], release, role.Value)).ToArray());
             var catalogPath = Path.Combine(root, "active.v1.json");
             File.WriteAllText(catalogPath, JsonSerializer.Serialize(catalog, CortexClientRegistry.Json));
-            var adapter = Path.Combine(root, "bin", "semantics", "PegasusCortex.exe");
-            Directory.CreateDirectory(Path.GetDirectoryName(adapter)!); File.WriteAllBytes(adapter, [0]);
+            var adapter = Path.Combine(root, "PegasusCortex.Semantics.exe");
+            var other = Path.Combine(root, "bin", "semantics", "PegasusCortex.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+            File.WriteAllBytes(other, [0]);
+            File.WriteAllBytes(adapter, [0]);
+            Throws(() => CortexResidentRuntime.RequireSelectedAdapter(root, catalogPath, other, release));
             CortexResidentRuntime.RequireSelectedAdapter(root, catalogPath, adapter, release);
             Throws(() => CortexResidentRuntime.RequireSelectedAdapter(root, catalogPath, Path.Combine(root, "PegasusCortex.exe"), release));
             Throws(() => CortexResidentRuntime.RequireSelectedAdapter(root, catalogPath, adapter, "2.2026.10.09.05.26.A"));

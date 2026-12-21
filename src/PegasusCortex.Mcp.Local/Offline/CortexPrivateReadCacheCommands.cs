@@ -138,7 +138,7 @@ public static class CortexPrivateReadCacheCommands
         try
         {
             await using var pipe = await CortexMcpPipe.ConnectAsync(CortexProductIdentity.UserMcpPipe(owner.Session),
-                owner, Path.Combine(product.InstallRoot, "bin", "host", "PegasusCortex.Host.exe"), deadline.Token)
+                owner, CortexProductCatalogV1.ReadActive(product.DataRoot).RolePath(product.InstallRoot, "host"), deadline.Token)
                 .ConfigureAwait(false);
             using var close = deadline.Token.Register(pipe.Dispose);
             await BinaryProtocol.WriteAsync(pipe, new

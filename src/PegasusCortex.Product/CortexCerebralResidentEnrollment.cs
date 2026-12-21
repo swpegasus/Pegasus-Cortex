@@ -126,7 +126,7 @@ public static class CortexCerebralResidentEnrollment
         if (root is null) return null;
         CortexCerebralResidentBinding.RequireLocalPath(root, directory: true, CortexProductLayout.MaximumWindowsPathCharacters);
         if (root.EndsWith('\\')) throw new InvalidDataException("resident_host_registration_invalid");
-        var image = Path.Combine(root, "bin", "host", "PegasusCortex.Host.exe");
+        var image = CortexProductCatalogV1.ReadForInstallRoot(root).RolePath(root, "host");
         CortexCerebralResidentBinding.RequireLocalPath(image, directory: false, CortexProductLayout.MaximumWindowsPathCharacters);
         RequireLocalImagePath(image);
         return image;

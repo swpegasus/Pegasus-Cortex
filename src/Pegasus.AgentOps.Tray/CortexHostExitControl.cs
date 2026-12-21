@@ -125,9 +125,7 @@ internal sealed class CortexHostExitControl(LocalPeer owner, CortexRuntimeExit e
         // Validate the installed image/registration without initializing data,
         // tool discovery, UI, a database, or a second runtime owner.
         var layout = CortexProductLayout.ResolveExecution();
-        _ = CortexDataLocation.ResolveMachineDataRoot(layout.InstallRoot);
-        var expectedHost = Path.Combine(layout.InstallRoot,
-            CortexProductCatalogV1.StableRolePaths["host"].Replace('/', Path.DirectorySeparatorChar));
+        var expectedHost = CortexProductCatalogV1.ReadForInstallRoot(layout.InstallRoot).RolePath(layout.InstallRoot, "host");
         if (owner.ApplicationPath is null || !Path.GetFullPath(owner.ApplicationPath).Equals(expectedHost, StringComparison.OrdinalIgnoreCase))
             throw new AgentOpsException("auth");
         PathNormalizer.RejectAbsoluteReparseComponents(expectedHost);

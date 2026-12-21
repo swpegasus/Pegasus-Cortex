@@ -47,18 +47,19 @@ public static class CortexSignedProductPackageVerifier
         // inspect databases, or treat an installed tree as an unpacked package.
         CortexUserSessionStartup.RequireOwnedFile(layout.DataRoot, layout.ActiveCatalogPath, 4 * 1024 * 1024);
         var selected = CortexProductCatalogV1.ReadExact(layout.ActiveCatalogPath);
-        var admitted = VerifyCore(layout.InstallRoot, selected.ReleaseVersion);
+        var admitted = VerifyCore(layout.InstallRoot, selected);
         var signed = CortexProductCatalogV1.ReadExact(admitted.CatalogPath);
         if (selected.ReleaseVersion != signed.ReleaseVersion ||
-            selected.Roles.Single(role => role.Role == "service") !=
-                signed.Roles.Single(role => role.Role == "service"))
+            !selected.Roles.OrderBy(role => role.Role, StringComparer.Ordinal)
+                .SequenceEqual(signed.Roles.OrderBy(role => role.Role, StringComparer.Ordinal)))
             throw new InvalidDataException("The selected service does not match the signed installed product.");
         return new(signed, CortexWindowsProductRegistration.ResolveRole(layout, signed, "service"));
     }
 
-    private static CortexVerifiedProductPackageV1 VerifyCore(string packageRoot, string? installedRelease = null)
+    private static CortexVerifiedProductPackageV1 VerifyCore(string packageRoot, CortexProductCatalogV1? active = null)
     {
-        var installedServiceOnly = installedRelease is not null;
+        var installedRelease = active?.ReleaseVersion;
+        var installedServiceOnly = active is not null;
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Signed Cortex package admission requires Windows.");
         var root = RequireOrdinaryRoot(packageRoot);
@@ -122,7 +123,7 @@ public static class CortexSignedProductPackageVerifier
             RequireString(signing, "detachedSignature", "package-manifest.p7s");
 
             var files = installedServiceOnly
-                ? VerifyServiceInventory(root, RequiredProperty(manifest, "files", JsonValueKind.Array), publisherCertificate, releaseVersion)
+                ? VerifyServiceInventory(root, RequiredProperty(manifest, "files", JsonValueKind.Array), publisherCertificate, active!)
                 : VerifyInventory(root, RequiredProperty(manifest, "files", JsonValueKind.Array), publisherCertificate);
             var catalogRelative = $"manifests/releases/{releaseVersion}/product-catalog.v1.json";
             if (!files.Any(file => file.RelativePath == catalogRelative))
@@ -133,6 +134,8 @@ public static class CortexSignedProductPackageVerifier
             catch (JsonException exception) { throw new InvalidDataException("The signed product catalog is malformed.", exception); }
             if (catalog.ReleaseVersion != releaseVersion)
                 throw new InvalidDataException("The signed manifest and product catalog identify different releases.");
+            if (!installedServiceOnly && catalog.Roles.Any(role => !files.Any(file => file.RelativePath == role.RelativePath)))
+                throw new InvalidDataException("The signed package omits a selected Cortex executable.");
             return new CortexVerifiedProductPackageV1(
                 root, releaseVersion, catalogPath, manifestPath, signaturePath,
                 CortexProductIdentity.ProdAlphaPublisherThumbprint,
@@ -186,7 +189,7 @@ public static class CortexSignedProductPackageVerifier
             if (!actual.Add(relative) || !expected.TryGetValue(relative, out var record) ||
                 info.Length != record.Bytes || ComputeSha256(file) != record.Sha256)
                 throw new InvalidDataException($"Package content verification failed for '{relative}'.");
-            if (info.Extension is ".exe" or ".dll")
+            if (IsPortableExecutable(file))
                 VerifyAuthenticode(file, publisher);
         }
         if (actual.Count != expected.Count)
@@ -195,20 +198,33 @@ public static class CortexSignedProductPackageVerifier
     }
 
     private static IReadOnlyList<CortexVerifiedPackageFileV1> VerifyServiceInventory(
-        string root, JsonElement entries, X509Certificate2 publisher, string release)
+        string root, JsonElement entries, X509Certificate2 publisher, CortexProductCatalogV1 active)
     {
-        var catalog = $"manifests/releases/{release}/product-catalog.v1.json";
+        var catalog = $"manifests/releases/{active.ReleaseVersion}/product-catalog.v1.json";
+        var service = active.Roles.Single(role => role.Role == "service").RelativePath;
+        var flat = service == CortexProductCatalogV1.StableRolePaths["service"];
         var expected = ReadInventory(entries).Values.Where(file =>
-            file.RelativePath.StartsWith("bin/service/", StringComparison.Ordinal) ||
-            file.RelativePath == catalog).ToDictionary(file => file.RelativePath, StringComparer.Ordinal);
-        if (!expected.ContainsKey(CortexProductCatalogV1.StableRolePaths["service"]) ||
-            !expected.ContainsKey(catalog))
+            file.RelativePath == catalog || (flat ? IsFlatServiceFile(file.RelativePath) :
+                file.RelativePath.StartsWith("bin/service/", StringComparison.Ordinal)))
+            .ToDictionary(file => file.RelativePath, StringComparer.Ordinal);
+        if (!expected.ContainsKey(service) || !expected.ContainsKey(catalog))
             throw new InvalidDataException("The signed product omits the service closure or catalog.");
-        var serviceRoot = Path.Combine(root, "bin", "service");
-        RejectReparseTree(serviceRoot);
-        RejectPrivateKeyShapedContent(serviceRoot);
-        var actual = Directory.EnumerateFiles(serviceRoot, "*", SearchOption.AllDirectories)
-            .Append(Path.Combine(root, catalog.Replace('/', Path.DirectorySeparatorChar))).ToArray();
+        string[] actual;
+        if (flat)
+        {
+            // The service shares its application directory with the other roles.
+            // Do not walk owner data or restrict verification to a filename prefix.
+            actual = EnumerateFlatServiceFiles(root, publisher)
+                .Append(Path.Combine(root, catalog.Replace('/', Path.DirectorySeparatorChar))).ToArray();
+        }
+        else
+        {
+            var serviceRoot = Path.Combine(root, "bin", "service");
+            RejectReparseTree(serviceRoot);
+            RejectPrivateKeyShapedContent(serviceRoot);
+            actual = Directory.EnumerateFiles(serviceRoot, "*", SearchOption.AllDirectories)
+                .Append(Path.Combine(root, catalog.Replace('/', Path.DirectorySeparatorChar))).ToArray();
+        }
         if (actual.Length != expected.Count)
             throw new InvalidDataException("The installed service closure differs from its signed inventory.");
         foreach (var path in actual)
@@ -219,9 +235,50 @@ public static class CortexSignedProductPackageVerifier
             CortexUserSessionStartup.RequireOwnedFile(root, path, 512L * 1024 * 1024);
             if (new FileInfo(path).Length != file.Bytes || ComputeSha256(path) != file.Sha256)
                 throw new InvalidDataException("The installed service differs from its signed content.");
-            if (Path.GetExtension(path) is ".exe" or ".dll") VerifyAuthenticode(path, publisher);
+            if (IsPortableExecutable(path)) VerifyAuthenticode(path, publisher);
         }
         return expected.Values.ToArray();
+    }
+
+    internal static bool IsFlatServiceFile(string relative)
+    {
+        RequireImmutableInstallPath(relative);
+        // Maintenance images are independently admitted below. Documentation,
+        // release records and starter data are not runtime inputs. Never exempt
+        // an executable library, even in a resource or metadata directory.
+        if (relative is "Uninstall.exe" or "installer/PegasusCortexInstaller.exe") return false;
+        if (IsPortableExecutable(relative)) return true;
+        return relative.Split('/')[0] is not ("manifests" or "docs" or "behavior-packs" or "licenses" or "trust");
+    }
+
+    private static bool IsPortableExecutable(string path) =>
+        path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> EnumerateFlatServiceFiles(string root, X509Certificate2 publisher)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var current))
+        {
+            foreach (var path in Directory.EnumerateFileSystemEntries(current))
+            {
+                var relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("The installed service tree contains a reparse point.");
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    if (!relative.Equals("state", StringComparison.OrdinalIgnoreCase)) pending.Push(path);
+                    continue;
+                }
+                if (relative is "Uninstall.exe" or "installer/PegasusCortexInstaller.exe")
+                {
+                    CortexUserSessionStartup.RequireOwnedFile(root, path, 512L * 1024 * 1024);
+                    VerifyAuthenticode(path, publisher);
+                }
+                else if (IsFlatServiceFile(relative)) yield return path;
+            }
+        }
     }
 
     internal static void VerifyAuthenticode(string path, X509Certificate2 publisher)

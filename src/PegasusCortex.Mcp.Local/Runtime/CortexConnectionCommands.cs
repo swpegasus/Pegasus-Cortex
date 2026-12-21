@@ -24,7 +24,7 @@ public static class CortexConnectionCommands
             if (args is ["connections", "rotate-codex"])
             {
                 var product = CortexProductLayout.ResolveCurrent();
-                var credential = registry.Register("codex", Path.Combine(product.InstallRoot, "bin", "semantics", "PegasusCortex.exe"),
+                var credential = registry.Register("codex", CortexProductCatalogV1.ReadActive(product.DataRoot).RolePath(product.InstallRoot, "mcp"),
                     "mcp", new([], [], true), DateTimeOffset.UtcNow.AddYears(1), rotate: true, managedAdapter: true);
                 CortexClientRegistry.SaveProtectedCredential(Path.Combine(directory, "codex.key"), credential, replace: true);
                 return (0, JsonSerializer.Serialize(new { ok = true, clientId = "codex", credential.KeyId, state = "rotated" }, CortexClientRegistry.Json));

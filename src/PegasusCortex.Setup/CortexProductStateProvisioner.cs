@@ -36,7 +36,9 @@ public static class CortexProductStateProvisioner
     private const string UsersSid = "S-1-5-32-545";
     private const string CreatorOwnerSid = "S-1-3-0";
 
-    public static CortexDirectoryAclPlanV1 Plan(CortexProductLayout layout)
+    public static CortexDirectoryAclPlanV1 Plan(CortexProductLayout layout) => Plan(layout, null);
+
+    internal static CortexDirectoryAclPlanV1 Plan(CortexProductLayout layout, CortexVerifiedProductPackageV1? package)
     {
         ArgumentNullException.ThrowIfNull(layout);
         layout.RequireRuntimePathsWithinInstallRoot();
@@ -73,6 +75,18 @@ public static class CortexProductStateProvisioner
                 new(Path.Combine(layout.DataRoot, "users", layout.OwnerSid), layout.OwnerSid, CortexDirectoryAccessProfile.UserPrivate)
             ]);
         }
+        // Preserve admission for occupied or packaged directories. A clean flat
+        // package does not need synthetic bin or tools folders.
+        if (package is not null)
+        {
+            foreach (var directory in new[] { layout.BinDirectory, layout.ToolsDirectory })
+            {
+                var prefix = Path.GetFileName(directory) + "/";
+                if (!Path.Exists(directory) && !package.Files.Any(file =>
+                        file.RelativePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                    entries.RemoveAll(entry => entry.Path == directory);
+            }
+        }
         return new CortexDirectoryAclPlanV1(Contract, 1, entries);
     }
 
@@ -91,11 +105,13 @@ public static class CortexProductStateProvisioner
         }
     }
 
-    public static void Provision(CortexProductLayout layout)
+    public static void Provision(CortexProductLayout layout) => Provision(layout, null);
+
+    internal static void Provision(CortexProductLayout layout, CortexVerifiedProductPackageV1? package)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Cortex product ACL provisioning requires Windows.");
-        var plan = Plan(layout);
+        var plan = Plan(layout, package);
         ValidateLegacySemanticParent(layout);
         using var restorePrivilege = WindowsPrivilegeScope.EnableRestorePrivilege();
         foreach (var entry in plan.Entries)

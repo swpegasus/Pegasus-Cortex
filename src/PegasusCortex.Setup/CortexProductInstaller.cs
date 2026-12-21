@@ -58,7 +58,7 @@ public static class CortexProductInstaller
             package,
             layout,
             legacyRoots,
-            CortexProductStateProvisioner.Provision,
+            value => CortexProductStateProvisioner.Provision(value, package),
             CortexProductStateProvisioner.EnsureServiceConfiguration,
             afterActivation: null,
             cancellationToken);
@@ -74,7 +74,7 @@ public static class CortexProductInstaller
             package,
             layout,
             legacyRoots,
-            CortexProductStateProvisioner.Provision,
+            value => CortexProductStateProvisioner.Provision(value, package),
             CortexProductStateProvisioner.EnsureServiceConfiguration,
             afterActivation ?? throw new ArgumentNullException(nameof(afterActivation)),
             cancellationToken,
@@ -90,7 +90,7 @@ public static class CortexProductInstaller
             legacyRoots: null,
             provisioner: value =>
             {
-                foreach (var entry in CortexProductStateProvisioner.Plan(value).Entries)
+                foreach (var entry in CortexProductStateProvisioner.Plan(value, package).Entries)
                     Directory.CreateDirectory(entry.Path);
             },
             serviceStateSealer: CortexProductStateProvisioner.EnsureServiceConfiguration,
@@ -116,7 +116,7 @@ public static class CortexProductInstaller
             legacyRoots: null,
             provisioner: value =>
             {
-                foreach (var entry in CortexProductStateProvisioner.Plan(value).Entries)
+                foreach (var entry in CortexProductStateProvisioner.Plan(value, package).Entries)
                     Directory.CreateDirectory(entry.Path);
             },
             serviceStateSealer: CortexProductStateProvisioner.EnsureServiceConfiguration,

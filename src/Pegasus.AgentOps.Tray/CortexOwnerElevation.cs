@@ -142,8 +142,9 @@ internal sealed class WindowsOwnerElevationLauncher : IOwnerCertificateElevation
 [SupportedOSPlatform("windows")]
 internal static class CortexOwnerElevation
 {
-    internal static string HostPath(CortexProductLayout layout) => Path.GetFullPath(Path.Combine(layout.InstallRoot,
-        CortexProductCatalogV1.StableRolePaths["host"].Replace('/', Path.DirectorySeparatorChar)));
+    internal static string HostPath(CortexProductLayout layout) => layout.IsIsolatedFixture
+        ? Path.Combine(layout.InstallRoot, CortexProductCatalogV1.StableRolePaths["host"])
+        : CortexProductCatalogV1.ReadForInstallRoot(layout.InstallRoot).RolePath(layout.InstallRoot, "host");
 
     internal static bool CanonicalStart(string start) => DateTime.TryParseExact(start, "O", CultureInfo.InvariantCulture,
         DateTimeStyles.RoundtripKind, out var parsed) && parsed.Kind == DateTimeKind.Utc && parsed.ToString("O", CultureInfo.InvariantCulture) == start;

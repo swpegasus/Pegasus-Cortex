@@ -6,6 +6,10 @@ feed, an installed Cortex instance, or access to a live Cortex service.
 
 ## Install the prepared product
 
+The clean x64 layout is still being tested. The intended distribution is the [Cerebral installation kit](https://github.com/swpegasus/Pegasus-Cerebral/releases). Extract it in full and run `Cerebral-Setup.exe` to check and install the shared .NET 10 SDK and runtimes before Cortex starts.
+
+### Previous standalone archive
+
 1. Download the complete Windows x64 archive from
    [the project releases](https://github.com/swpegasus/Pegasus-Cortex/releases).
    A source ZIP and the installer EXE alone are different inputs.
@@ -26,14 +30,10 @@ feed, an installed Cortex instance, or access to a live Cortex service.
    endpoint through [MCP setup](CORTEX_SHARED_MCP.md), then verify a real client
    connection separately from a saved setting.
 
-Clean packages built from current source place `PegasusCortex.exe`,
-`PegasusCortex.Setup.exe`, and `pao.exe` directly in the Cortex program folder.
-Use a clean installation for this layout. Existing releases can keep the
-`bin\pao.exe` path declared by their catalogs.
+### Current Windows layout
 
-The coordinator EXE is not a self-contained archive of the payload. Published
-application roles include their .NET runtime. An end user does not need the .NET
-SDK, a source checkout, global AutoIt, NSIS or release signing private keys.
+The launcher, Setup, PAO, Host, execution service, semantic server, process helper and UI helper share the Cortex program folder. Their release catalog selects all eight paths together. The machine PATH uses that folder for `pao.exe`. Leave older installations with `bin\pao.exe` on their original catalog pending a qualified upgrade.
+
 Local terminals additionally require the registered PowerShell 7 x64 MSI
 installation described in the [terminal guide](PAO_LOCAL_TERMINALS.md).
 
@@ -243,12 +243,12 @@ certificate-store state to reproduce a build.
   -DotNetPath 'C:\Program Files\dotnet\dotnet.exe'
 ```
 
-Use the actual SDK host path if it differs. The wrapper checks that `VERSION.json`
+The current release wrapper stops before production until bootstrap qualification is complete. Its planned sequence checks that `VERSION.json`
 and `Directory.Version.props` agree, restores and runs focused Setup verification,
 then invokes `New-PegasusCortexUnifiedProduct.ps1` and
 `New-PegasusCortexNsisInstaller.ps1`. It finally runs the maintained Windows
 installer-tools, deployment-plan and signing checks. Those publishers own the
-normal self-contained `win-x64` restore/publish graph. The product publisher
+normal framework-dependent `win-x64` restore and publish steps. The product publisher
 acquires the exact NSIS archive through `tools/dependencies/Get-NsisBuildTool.ps1`,
 verifies its pins and includes its notices. First packaging therefore may need
 official NSIS downloads as well as the declared NuGet/runtime-pack sources.
