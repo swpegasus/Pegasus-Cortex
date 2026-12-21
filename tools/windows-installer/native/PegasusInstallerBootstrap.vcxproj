@@ -28,6 +28,7 @@
       <AdditionalIncludeDirectories>$(BootstrapGeneratedDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
       <SubSystem>Console</SubSystem>
       <UACExecutionLevel>RequireAdministrator</UACExecutionLevel>
       <AdditionalDependencies>advapi32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -42,8 +43,16 @@
     <ClCompile Include="ResourceFile.cpp" />
     <ResourceCompile Include="$(BootstrapGeneratedDir)\BootstrapResources.generated.rc" />
   </ItemGroup>
-  <Target Name="RequireReviewFixtureOnly" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(EnableIncompleteBootstrap)'!='true'" Text="Bootstrap security integration is incomplete. This draft may only be compiled as an explicit review fixture." />
+  <Target Name="RequireBootstrapInputs" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <_Candidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', '..', '..', 'artifacts', 'build', 'installer-candidate', 'private-bootstrap'))</_Candidate>
+    </PropertyGroup>
+    <Error Condition="'$(EnableIncompleteBootstrap)'!='true' And
+                      ('$(Configuration)|$(Platform)'!='Release|x64' Or
+                       '$(BootstrapGeneratedDir)'!='$(_Candidate)\outer-generated' Or
+                       '$(OutDir)'!='$(_Candidate)\outer-x64\' Or
+                       '$(IntDir)'!='$(_Candidate)\outer-obj\')"
+           Text="A release build requires the project-local qualification inputs and private output directories." />
     <Error Condition="'$(Platform)'=='Win32' And '$(BootstrapProductRole)'!='Worker'" Text="The Win32 outer is reserved for the fixed standalone Worker profile." />
     <Error Condition="'$(BootstrapGeneratedDir)'=='' Or !Exists('$(BootstrapGeneratedDir)\BootstrapIdentity.generated.h') Or !Exists('$(BootstrapGeneratedDir)\BootstrapResources.generated.rc')" Text="The generated bootstrap identity and resource script are required." />
   </Target>

@@ -22,5 +22,6 @@
 *.ico binary
 *.woff binary
 *.woff2 binary
+third_party/SharedInstallerPublication/v1/Pegasus.InstallerPublication.psm1 text eol=lf
 # Preserve exact upstream notices and the inventories whose hashes cover them.
 licenses/** -text -eol

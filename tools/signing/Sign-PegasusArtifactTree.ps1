@@ -100,9 +100,15 @@ foreach ($extension in @('.exe', '.dll')) { $null = $extensions.Add($extension) 
 if ($IncludePowerShell) {
     foreach ($extension in @('.ps1', '.psm1', '.psd1')) { $null = $extensions.Add($extension) }
 }
-$files = if($SingleAttempt){@($bounded.Files | Where-Object { $extensions.Contains($_.Extension) } | Sort-Object FullName)}
-         else{@(Get-ChildItem -LiteralPath $root -Recurse -Force -File -ErrorAction Stop |
-             Where-Object { $extensions.Contains($_.Extension) } | Sort-Object FullName)}
+# Collect the whole branch output. Strict mode also needs an array for a single installer.
+$files = @(
+    if ($SingleAttempt) {
+        $bounded.Files | Where-Object { $extensions.Contains($_.Extension) } | Sort-Object FullName
+    } else {
+        Get-ChildItem -LiteralPath $root -Recurse -Force -File -ErrorAction Stop |
+            Where-Object { $extensions.Contains($_.Extension) } | Sort-Object FullName
+    }
+)
 if ($files.Count -eq 0) { throw 'The artifact tree contains no signable files.' }
 if($SingleAttempt){
     $expectedNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

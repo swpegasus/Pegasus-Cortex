@@ -66,12 +66,36 @@ bool same(const Snapshot& a, const Snapshot& b) {
         CompareStringOrdinal(a.finalPath.c_str(), -1, b.finalPath.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
+std::wstring snapshotText(const Snapshot& s) {
+    const wchar_t digits[] = L"0123456789abcdef";
+    std::wstring text = L"FILE_VOLUME=" + std::to_wstring(s.id.VolumeSerialNumber) + L" FILE_ID=";
+    auto add = [&](unsigned char byte) { text += digits[byte >> 4]; text += digits[byte & 15]; };
+    for (auto value : s.id.FileId.Identifier) add(value);
+    text += L" SHA256=";
+    for (auto value : s.hash) add(value);
+    return text;
+}
+
 void printSnapshot(const Snapshot& s) {
-    std::wprintf(L"FILE_VOLUME=%llu FILE_ID=", static_cast<unsigned long long>(s.id.VolumeSerialNumber));
-    for (auto value : s.id.FileId.Identifier) std::wprintf(L"%02x", static_cast<unsigned>(value));
-    std::wprintf(L" SHA256=");
-    for (auto value : s.hash) std::wprintf(L"%02x", static_cast<unsigned>(value));
-    std::wprintf(L"\n");
+    std::wprintf(L"%ls\n", snapshotText(s).c_str());
+}
+
+// A separate guest process returns the measured identity and access results.
+// Never synthesize the console attestation or accept an unbounded stream.
+void requireGuestReceipt(const wchar_t* phase, const Snapshot& snapshot, HANDLE child) {
+    const auto expected = std::wstring(phase) + L" " + snapshotText(snapshot) + L" HIGH_NW=2 DENIED=15\r\n";
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    const auto end = GetTickCount64() + 20000;
+    size_t pos = 0;
+    while (pos < expected.size()) {
+        DWORD pending = 0, received = 0;
+        if (GetTickCount64() >= end || WaitForSingleObject(child, 0) != WAIT_TIMEOUT ||
+            !PeekNamedPipe(input, nullptr, 0, nullptr, &pending, nullptr)) fail();
+        if (!pending) { Sleep(20); continue; }
+        char ch{};
+        if (!ReadFile(input, &ch, 1, &received, nullptr) || received != 1 ||
+            static_cast<unsigned char>(ch) != expected[pos++]) fail();
+    }
 }
 
 std::wstring markerPath(const std::wstring& stage) {
@@ -127,7 +151,7 @@ bool detachOrDrain(DWORD pid, HANDLE child) {
     return false;
 }
 
-void requirePreloadReceiptAndRelease(const std::wstring& stage) {
+void requireManualReceipt() {
     std::wprintf(L"Run the medium observer now; after its PASS, enter PRELOAD-VERIFIED within 60 seconds.\n");
     std::fflush(stdout);
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
@@ -151,6 +175,9 @@ void requirePreloadReceiptAndRelease(const std::wstring& stage) {
     }
     if (!submitted) fail();
     if (answer != L"PRELOAD-VERIFIED") fail();
+}
+
+void releaseChild(const std::wstring& stage) {
     const auto release = stage + L"\\bootstrap-fixture-release.txt";
     Handle file{CreateFileW(release.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
     if (file.value == INVALID_HANDLE_VALUE) fail();
@@ -160,7 +187,15 @@ void requirePreloadReceiptAndRelease(const std::wstring& stage) {
 }
 }
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+    const bool guest = argc == 2 && wcscmp(argv[1], L"--sandbox-observation") == 0;
+    if (argc != 1 && !guest) return 2;
+    if (guest) {
+        wchar_t name[128]{};
+        DWORD count = static_cast<DWORD>(std::size(name));
+        if (!GetUserNameW(name, &count) || _wcsicmp(name, L"WDAGUtilityAccount") ||
+            GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) return 2;
+    }
     HANDLE child = nullptr;
     DWORD pid = 0;
     bool attached = false, completed = false, matched = false, controlled = true;
@@ -185,7 +220,9 @@ int wmain() {
             // the surrounding catch detaches or continues events until the
             // child exits before this debugger process is allowed to finish.
             if (!DebugSetProcessKillOnExit(FALSE)) fail();
-            requirePreloadReceiptAndRelease(stage.path());
+            if (guest) requireGuestReceipt(L"BEFORE", before, child);
+            else requireManualReceipt();
+            releaseChild(stage.path());
             for (unsigned attempt = 0; attempt < 900 && !matched; ++attempt) {
                 DEBUG_EVENT event{};
                 if (!WaitForDebugEvent(&event, 100)) {
@@ -223,6 +260,7 @@ int wmain() {
             if (!detachOrDrain(pid, child)) { controlled = false; fail(); }
             attached = false;
             std::wprintf(L"LOADED_MATCH=1\n"); std::fflush(stdout);
+            if (guest) requireGuestReceipt(L"AFTER", before, child);
         } catch (...) {
             controlled = false;
             if (attached) { detachOrDrain(pid, child); attached = false; }

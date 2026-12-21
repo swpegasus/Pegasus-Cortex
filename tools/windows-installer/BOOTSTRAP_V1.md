@@ -1,9 +1,8 @@
 # Windows installer bootstrap contract v1
 
-Status: implementation in progress; not a release or security acceptance. The
-native outer and guard have compiled with dummy resources, and pure frame and
-synthetic custody fixtures have passed. The complete installer flow is not yet
-wired or qualified; the requirements below include work still in progress.
+The private producer assembles a signed qualification candidate. The public
+release remains on hold until the installation and maintenance checks pass.
+The following requirements apply to the actual installer and its helpers.
 
 The signed outer native executable is the user entry point. Its PE contains
 RCDATA resource 101 (`managed-verifier.exe`), 102 (`inner-installer.exe`) and
@@ -90,25 +89,25 @@ launching the inner coordinator. Component UI and explicit UAC/trust choice are
 to remain unchanged. Outcomes are not automatically retried or replayed. No
 installation, signing or trust mutation is authorized by this specification.
 
-## Qualification still required
+## Qualification and release
 
-`tests/BootstrapIntegrityFixture.nsi` is an owned test source, not a production
-guard. Its pre-call pause allows a separate medium-token observer to inspect the
-actual plugin directory and `System.dll` label, object identity and denied
-access requests without writing to either object. The fixture's manually
-extracted DLL observation alone does not prove the bytes and label used by any
-later NSIS automatic extraction. A release requires an independently reviewed
-test that connects the pre-load observation to the actual loaded file, and
-verifies cleanup and failure handling. A real strict managed/guard transfer,
-parent-crash test, private guard integration, native trust operation and clean
-computer installation also remain release gates. No such result is implied by
-the dummy compile or pure fixtures.
-# Cortex production release hold
+Run the [protected-load and handoff tests](tests/BOOTSTRAP_INTEGRITY_FIXTURE.md)
+inside an empty Windows guest. They check the loaded NSIS plugin's identity,
+access from a separate standard account, and source retention when the
+verifier exits early. The handoff fixture uses inert content. It cannot
+establish publisher trust or prove an installation.
 
-The Cortex release and installer producer entry points intentionally refuse
-before building, signing, copying, or replacing artifacts. The protected
-bootstrap integration and its real protected-load, custody, recovery and
-fresh-machine qualification are incomplete. This hold has no override;
-fixture-only native build switches do not authorize release. Previously
-published and locally held artifacts are not changed by this source guard.
+Build the signed unified product first. The NSIS producer requires
+`-CreateOnly` with the absolute output path `artifacts/release/installer-candidate`
+under this checkout. It reserves `artifacts/build/installer-candidate` and the
+adjacent release staging directory exclusively. The two native projects check
+the qualification paths, platform, configuration and generated inputs. The
+producer uses the real managed verifier, guard and installer. It checks each
+image for build paths before embedding and verifies both signed packages before
+and after the directory move. Retain the workspace for inspection until the
+owner has confirmed the outcome.
+
+The production release entry point stays closed pending the clean Windows
+installation and maintenance checks. Neither a signed candidate nor the
+fixture switches establish readiness for distribution.
 

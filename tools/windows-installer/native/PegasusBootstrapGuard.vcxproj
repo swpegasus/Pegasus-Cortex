@@ -27,6 +27,7 @@
       <AdditionalIncludeDirectories>$(BootstrapGeneratedDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
       <ModuleDefinitionFile>PegasusBootstrapGuard.def</ModuleDefinitionFile>
       <AdditionalDependencies>advapi32.lib;shell32.lib;ole32.lib;uuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
@@ -39,8 +40,16 @@
     <ClCompile Include="ProtectedStage.cpp" />
     <ClCompile Include="ResourceFile.cpp" />
   </ItemGroup>
-  <Target Name="RequireReviewFixtureOnly" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(EnableIncompleteBootstrap)'!='true'" Text="Bootstrap guard security integration is incomplete. This draft may only be compiled as an explicit review fixture." />
+  <Target Name="RequireBootstrapInputs" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <_Candidate>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', '..', '..', 'artifacts', 'build', 'installer-candidate', 'private-bootstrap'))</_Candidate>
+    </PropertyGroup>
+    <Error Condition="'$(EnableIncompleteBootstrap)'!='true' And
+                      ('$(Configuration)|$(Platform)'!='Release|Win32' Or
+                       '$(BootstrapGeneratedDir)'!='$(_Candidate)\guard-generated' Or
+                       '$(OutDir)'!='$(_Candidate)\guard-win32\' Or
+                       '$(IntDir)'!='$(_Candidate)\guard-obj\')"
+           Text="A release build requires the project-local qualification inputs and private output directories." />
     <Error Condition="'$(BootstrapGeneratedDir)'=='' Or !Exists('$(BootstrapGeneratedDir)\PegasusGuardIdentity.generated.h')" Text="The generated managed guard identity is required." />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

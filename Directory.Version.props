@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
-    <PegasusReleaseVersion>2.2026.12.13.23.54.A</PegasusReleaseVersion>
-    <PegasusNuGetVersion>2.20261213.2354-a</PegasusNuGetVersion>
+    <PegasusReleaseVersion>2.2026.12.20.21.50.A</PegasusReleaseVersion>
+    <PegasusNuGetVersion>2.20261220.2150-a</PegasusNuGetVersion>
     <PegasusAssemblyVersion>2.0.0.0</PegasusAssemblyVersion>
-    <PegasusFileVersion>2.2026.1213.2354</PegasusFileVersion>
+    <PegasusFileVersion>2.2026.1220.2150</PegasusFileVersion>
   </PropertyGroup>
 </Project>

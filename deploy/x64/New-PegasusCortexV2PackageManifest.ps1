@@ -269,6 +269,133 @@ function Assert-SelfContainedSingleFileIdentity {
     }
 }
 
+# Only a complete role family can select an apphost deployment. The two
+# previous split layouts moved PAO and Setup together.
+function Get-CortexProgramLayout {
+    param([Parameter(Mandatory)][object[]]$Roles)
+    $paths = @{
+        'launcher'     = @('launcher',  'PegasusCortex.exe',                'PegasusCortex.exe')
+        'mcp'          = @('semantics', 'PegasusCortex.Semantics.exe',      'bin/semantics/PegasusCortex.exe')
+        'host'         = @('execution', 'PegasusCortex.Host.exe',           'bin/host/PegasusCortex.Host.exe')
+        'service'      = @('execution', 'PegasusCortex.ExecutionService.exe','bin/service/PegasusCortex.ExecutionService.exe')
+        'process-host' = @('execution', 'Pegasus.AgentOps.ProcessHost.exe', 'bin/host/Pegasus.AgentOps.ProcessHost.exe')
+        'ui-host'      = @('execution', 'Pegasus.AgentOps.UiHost.exe',      'bin/ui/Pegasus.AgentOps.UiHost.exe')
+        'setup'        = @('installer', 'PegasusCortex.Setup.exe',          'installer/PegasusCortex.Setup.exe')
+        'pao'          = @('execution', 'pao.exe',                          'bin/pao.exe')
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $flat = $split = $rootUtilities = $true
+    foreach ($entry in $Roles) {
+        $name = $entry.role
+        if ($name -isnot [string] -or $name -cnotin $paths.Keys -or -not $seen.Add($name) -or
+            $entry.component -isnot [string] -or $entry.component -cne $paths[$name][0] -or
+            $entry.relativePath -isnot [string] -or $entry.componentVersion -isnot [string]) {
+            throw 'Invalid Cortex executable role, component or version declaration.'
+        }
+        $flat = $flat -and $entry.relativePath -ceq $paths[$name][1]
+        $split = $split -and $entry.relativePath -ceq $paths[$name][2]
+        $index = if ($name -cin 'pao','setup') { 1 } else { 2 }
+        $rootUtilities = $rootUtilities -and $entry.relativePath -ceq $paths[$name][$index]
+    }
+    if ($seen.Count -ne $paths.Count -or -not ($flat -or $split -or $rootUtilities)) {
+        throw 'Cortex requires one complete supported eight-role layout.'
+    }
+    if ($flat) { return 'flat' }
+    return 'split'
+}
+
+function Assert-CortexRuntimeConfiguration {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)]$Options
+    )
+    $single = $options.PSObject.Properties['framework']
+    $multiple = $options.PSObject.Properties['frameworks']
+    if ($options.tfm -isnot [string] -or $options.tfm -cne 'net10.0' -or $null -ne $options.PSObject.Properties['includedFrameworks'] -or
+        (($null -eq $single) -eq ($null -eq $multiple)) -or
+        ($null -ne $single -and $single.Value -isnot [pscustomobject]) -or
+        ($null -ne $multiple -and $multiple.Value -isnot [array])) {
+        throw "Cortex $name requires a framework-dependent .NET 10 runtime configuration."
+    }
+    $required = @('Microsoft.NETCore.App')
+    if ($name -cin 'host','ui-host','setup') { $required += 'Microsoft.WindowsDesktop.App' }
+    if ($name -cin 'host','mcp','service') { $required += 'Microsoft.AspNetCore.App' }
+    $declared = if ($null -ne $single) { $single.Value } else { $multiple.Value }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($framework in $declared) {
+        if ($framework.name -isnot [string] -or $framework.name -cnotin $required -or
+            -not $seen.Add($framework.name) -or $framework.version -isnot [string] -or
+            $framework.version -cnotmatch '^10\.0\.\d+$') {
+            throw "Unexpected runtime dependency for Cortex $name."
+        }
+    }
+    if ($seen.Count -ne $required.Count) { throw "Incomplete shared runtime dependencies for Cortex $name." }
+}
+
+function Assert-CortexFrameworkRole {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)]$Role,
+        [Parameter(Mandatory)]$ComponentIdentity
+    )
+    $name = $Role.role
+    $stem = [IO.Path]::GetFileNameWithoutExtension($Role.relativePath)
+    $base = Join-Path $Root $stem
+    foreach ($suffix in 'exe','dll','runtimeconfig.json','deps.json') {
+        $item = Get-Item -LiteralPath "$base.$suffix" -Force -ErrorAction Stop
+        if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Name -cne "$stem.$suffix" -or $item.Length -lt 1 -or $item.Length -gt 64MB) {
+            throw "Invalid $name program file $stem.$suffix."
+        }
+    }
+    $bytes = [IO.File]::ReadAllBytes("$base.exe")
+    if ($bytes.Length -lt 1024 -or [BitConverter]::ToUInt16($bytes, 0) -ne 0x5a4d) {
+        throw "Invalid Cortex $name application image."
+    }
+    $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+    if ($pe -lt 64 -or $pe -gt $bytes.Length - 26 -or [BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or
+        [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664 -or [BitConverter]::ToUInt16($bytes, $pe + 24) -ne 0x20b -or
+        -not [Text.Encoding]::Latin1.GetString($bytes).Contains("$stem.dll" + [char]0, [StringComparison]::Ordinal)) {
+        throw "Cortex $name must be the win-x64 apphost for $stem.dll."
+    }
+    $null = Get-ExecutableIdentity -Path "$base.dll" -ReleaseIdentity $ComponentIdentity -Description "The $name managed entry"
+    if ([Reflection.AssemblyName]::GetAssemblyName("$base.dll").Name -cne $stem) {
+        throw "The managed $name entry has a different assembly name."
+    }
+
+    $options = (Read-JsonObject "$base.runtimeconfig.json" "The $name runtime configuration").runtimeOptions
+    Assert-CortexRuntimeConfiguration -Name $name -Options $options
+
+    $deps = Read-JsonObject "$base.deps.json" "The $name application dependencies"
+    $targetName = '.NETCoreApp,Version=v10.0/win-x64'
+    if ($deps.runtimeTarget.name -cne $targetName) { throw "Invalid Cortex $name runtime target." }
+    $target = Get-RequiredProperty $deps.targets $targetName "The $name dependency targets"
+    $entries = 0
+    foreach ($library in $target.PSObject.Properties) {
+        if ($library.Name -like 'runtimepack.*') { throw "Unexpected bundled runtime in Cortex $name." }
+        foreach ($kind in 'runtime','native') {
+            $group = $library.Value.PSObject.Properties[$kind]
+            if ($null -eq $group) { continue }
+            foreach ($asset in $group.Value.PSObject.Properties) {
+                $file = [IO.Path]::GetFileName($asset.Name)
+                if ($file -eq '_._') { continue }
+                if ($asset.Name -match '(^|[\\/])\.\.([\\/]|$)|:|^[/\\]' -or
+                    -not [IO.File]::Exists((Join-Path $Root $file))) {
+                    throw "The Cortex $name payload lacks its declared $kind asset $file."
+                }
+                if ($kind -eq 'runtime' -and $file -ieq "$stem.dll") {
+                    $metadata = Get-RequiredProperty $deps.libraries $library.Name "The $name dependency libraries"
+                    if ($metadata.type -cne 'project' -or $asset.Name -cne "$stem.dll") {
+                        throw "The Cortex $name dependency manifest redirects its own entry."
+                    }
+                    $entries++
+                }
+            }
+        }
+    }
+    if ($entries -ne 1) { throw "Missing or ambiguous Cortex $name managed entry in its dependency manifest." }
+}
+
 function Get-PackageIdentity {
     param(
         [Parameter(Mandatory)][string]$Root,
@@ -305,51 +432,40 @@ function Get-PackageIdentity {
             throw 'The unified product catalog identity is invalid.'
         }
         $roles = @($catalog.roles)
-        if ($roles.Count -ne 8) {
-            throw 'The unified product catalog does not contain exactly eight required roles.'
-        }
-        $roleNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $layout = Get-CortexProgramLayout -Roles $roles
         foreach ($role in $roles) {
-            $name = [string]$role.role
-            $relative = [string]$role.relativePath
-            if (-not $roleNames.Add($name) -or
-                [string]::IsNullOrWhiteSpace($relative) -or
-                [IO.Path]::IsPathRooted($relative) -or
-                $relative.Contains(':') -or
-                $relative.Contains('\') -or
-                $relative.Split('/') -contains '..') {
-                throw 'The unified product catalog contains an unsafe or duplicate role.'
-            }
+            $name = $role.role
+            $relative = $role.relativePath
             $rolePath = Join-Path $Root $relative.Replace('/', '\')
-            if (-not (Test-Path -LiteralPath $rolePath -PathType Leaf) -or
-                (((Get-Item -LiteralPath $rolePath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
-                throw "The unified product catalog role '$name' is missing or unsafe."
-            }
             # Global release and each component retain separate exact identities.
             $componentIdentity=Get-ReleaseIdentity -Value ([string]$role.componentVersion)
             $roleExecutable=Get-ExecutableIdentity -Path $rolePath -ReleaseIdentity $componentIdentity -Description ('The product role '+$name)
+            if ($layout -eq 'flat') {
+                Assert-CortexFrameworkRole -Root $Root -Role $role -ComponentIdentity $componentIdentity
+            }
             if($name -ceq 'launcher')
             {
                 if($relative -cne 'PegasusCortex.exe'){throw 'The launcher role does not select the stable entrypoint.'}
                 $executable=$roleExecutable
             }
         }
-        foreach ($requiredRole in @('mcp','host','service','pao','process-host','ui-host','launcher','setup')) {
-            if (-not $roleNames.Contains($requiredRole)) {
-                throw "The unified product catalog is missing role '$requiredRole'."
+        if ($layout -eq 'split') {
+            Assert-SelfContainedSingleFileIdentity -Path $executablePath -Description 'The unified product stable launcher'
+        } else {
+            foreach ($runtime in 'coreclr.dll','hostfxr.dll','hostpolicy.dll') {
+                if (Test-Path -LiteralPath (Join-Path $Root $runtime)) {
+                    throw "The framework-dependent Cortex directory contains an app-local runtime file $runtime."
+                }
             }
         }
-        Assert-SelfContainedSingleFileIdentity `
-            -Path $executablePath `
-            -Description 'The unified product stable launcher'
         return [ordered]@{
             entryPoint = 'PegasusCortex.exe'
             productVersion = $executable.productVersion
             fileVersion = $executable.fileVersion
             targetFramework = 'net10.0'
             runtimeIdentifier = 'win-x64'
-            deploymentMode = 'unified-one-root-nsis-product'
-            selfContained = $true
+            deploymentMode = if ($layout -eq 'flat') { 'framework-dependent-win-x64-product' } else { 'unified-one-root-nsis-product' }
+            selfContained = ($layout -eq 'split')
             catalog = $catalogRelativePath
             roles = $roles.Count
         }

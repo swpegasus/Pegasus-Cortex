@@ -1,10 +1,9 @@
 # Installer temporary-file integrity fixture
 
-This is an isolated review fixture. Compiling the fixture and running the
-frame tests alone do not establish a successful protected load.
-It performs no product installation, registry, certificate, service, network,
-or machine-configuration operation. It does not exercise the signed package
-admission, private installer guard, or transferred-handle crash behavior.
+The protected-load host checks the temporary directory and actual NSIS plugin
+image. The separate handoff fixture checks transfer and interruption with an
+inert file. Neither installs Pegasus. The automated route below requires an
+isolated guest because it creates a temporary local account.
 
 Use the existing stable work root `artifacts/build/current/release-work/mic-fixture`.
 The proposed bounded preparation is:
@@ -25,43 +24,45 @@ The proposed bounded preparation is:
    `BootstrapIntegrityHost.exe`, not a release installer. It reuses the real
    `ProtectedStage`, `ResourceFile` and `ChildLaunch` source.
 
-The live test is pending. The Setup test project still needs the independent
-medium-integrity observer described below. Do not release the barrier without
-the matching pre-load receipt. A queued non-interactive run cannot supply the
-operator's confirmation.
+## Automated guest run
 
-Once the observer is available and the elevated test has been reviewed and
-authorized, run the fixture host with no arguments. It creates its own protected stage, prints
-`PRELOAD_PATH` and a volume ID, file ID and SHA-256, and attaches a debugger
-only to its own fixture child. Before the plugin call, run
-`PegasusCortex.Setup.Tests.dll --bootstrap-mic-observe <plugin-directory>`
-as the actual separate medium-integrity signed-in user. Use the directory
-containing the printed `System.dll`, not the DLL path itself. Retain its PASS
-receipt and compare the observed file identity with the host's pre-load ID.
-Only after that check, enter `PRELOAD-VERIFIED` in the host console within
-60 seconds; the input is not echoed. The operator's entry is an attestation,
-so an absent or mismatched saved receipt makes the test inconclusive even if
-the host succeeds. The host then releases the fixture's pre-load barrier.
-Repeat the read-only medium observation after `LOADED_MATCH=1`, while the
-fixture's plugin call is still sleeping. The observer only attempts opens; it
-does not write or delete.
+Use a fresh, offline Windows Sandbox with no Pegasus registrations. Map the
+test files read-only at `C:\Qualification` and an empty results folder at
+`C:\Results`. The controller runs as the elevated default guest account.
+It creates a random standard user in the guest solely for the medium-integrity
+observations and removes that account in cleanup. Never run this controller on
+the host or include test files in the installer.
 
-The host must show matching actual debugger load-event file ID, final path and
-SHA-256, `LOADED_MATCH=1`, `CHILD_EXIT_OK=1`, and `CLEANUP_OK=1`. Both medium
-observations must independently report HIGH no-write-up labels and denial of
-the specified modification accesses. Retain the bounded receipts, compiler and
-fixture hashes, token levels, and cleanup result. A missing load-event file
-handle, missed observation window, error, or unmatched ID/hash is inconclusive
-or a failure, never a pass. A failure to detach the debugger invalidates the
-live observation window even if event draining permits safe child exit. The
-preload file handle shares read/write/delete and
-is closed before the automatic plugin extraction, so the observation does not
-artificially deny replacement. The debugger pauses its own child briefly to
-observe the actual loader event; this is a test mechanism only.
+1. Build the host described above and compile `BootstrapGuestObserver.cs`
+   as an x64 executable with the 64-bit .NET Framework compiler.
+2. Publish `BootstrapHandoffFixture.csproj` as a self-contained Release win-x64
+   single file to private scratch. Generate the Cortex managed guard header
+   from that verifier and compile the native Win32 guard. Compile
+   `BootstrapHandoffFixture.nsi` with `GUARD_DIR` and `FIXTURE_EXE` set to the
+   guard folder and private inner output. Generate resources from those exact
+   two images with the Cortex role and `handoff-test-1` version. Compile the
+   native x64 outer as `handoff.exe`. Use `EnableIncompleteBootstrap=true`
+   only for these isolated guard and outer fixture builds.
+3. Map the three executables and `Invoke-BootstrapGuestChecks.ps1`. Run the
+   script using their independently measured SHA-256 values as `-HostSha256`,
+   `-ObserverSha256` and `-HandoffSha256`. Capture the output and exit code.
+4. Require both medium observations to match the high-integrity objects and
+   deny every modification attempt, including at the debugger load event.
+   Require the normal handoff to exit cleanly. For verifier loss require exit
+   73, continued refusal of writes to the inert source until the original
+   child exits, and successful release afterwards. The interruption case
+   intentionally retains a stage. Destroy the guest after the observations.
 
-The host does not kill or replay its child. It waits for natural exit, releases
-the two fixture resource handles, and cleans only its own newly created stage.
-On uncertain child lifetime it retains the stage rather than treating cleanup
-as complete. Any retained stage is reported for separately reviewed cleanup;
-do not delete unrelated files or prior stages. Build artifacts remain in the
-single fixture work root and must not be included in a product distribution.
+## Interpreting results
+
+A manual launch without arguments still supports an operator pause. Typing
+`PRELOAD-VERIFIED` is only an attestation. Use the automated observer above
+for a repeatable check of the pre-load and actual load event. A missing
+event handle, timeout, mismatched identity or hash, failed debugger detach
+or unsuccessful cleanup invalidates the load check.
+
+The host permits sharing for its pre-load read. The separate observer must
+demonstrate the access denials independently. Require `LOADED_MATCH=1`,
+`CHILD_EXIT_OK=1` and `CLEANUP_OK=1`. Never replay or kill the child to
+satisfy a check. On uncertain child lifetime keep the stage for inspection.
+Keep all fixture build outputs outside the distributed package.

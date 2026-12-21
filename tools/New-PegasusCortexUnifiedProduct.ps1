@@ -246,6 +246,10 @@ function Merge-TreeExact {
         if ([IO.Path]::IsPathRooted($relative) -or $relative.StartsWith('..')) {
             throw "Merge source escaped its root: '$filePath'."
         }
+        # Account and interruption fixtures run only in a disposable test
+        # machine. They are never part of the distributed installer tools.
+        if ($rootPrograms -and $sourceRoot -ieq (Join-Path $root 'tools\windows-installer') -and
+            $relative -match '^tests[\\/]') { continue }
         $target = Join-Path $Destination $relative
         $parent = Split-Path -Parent $target
         if(-not$FullEightCreateOnly -and -not(Test-Path -LiteralPath $parent)){

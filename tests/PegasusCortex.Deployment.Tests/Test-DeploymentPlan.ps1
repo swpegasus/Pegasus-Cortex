@@ -102,15 +102,18 @@ $productManifestPath = Join-Path $unified 'package-manifest.json'
 $productSignaturePath = Join-Path $unified 'package-manifest.p7s'
 $installerManifest = Get-CanonicalJson -Path (Join-Path $installer 'package-manifest.json')
 $productManifest = Get-CanonicalJson -Path $productManifestPath
+$flat = $productManifest.identity.deploymentMode -ceq 'framework-dependent-win-x64-product'
 $contract = Get-CanonicalJson -Path (Join-Path $installer 'installer-contract.v7.json')
 Assert-True -Condition (
     [string]$productManifest.schema -ceq 'pegasus.cortex.local-operational-package/1.2' -and
     [string]$productManifest.role -ceq 'product' -and
     [string]$productManifest.identity.targetFramework -ceq 'net10.0' -and
     [string]$productManifest.identity.runtimeIdentifier -ceq 'win-x64' -and
-    [bool]$productManifest.identity.selfContained -and
+    ($flat -or $productManifest.identity.deploymentMode -ceq 'unified-one-root-nsis-product') -and
+    $productManifest.identity.selfContained -is [bool] -and
+    $productManifest.identity.selfContained -eq (-not $flat) -and
     [int]$productManifest.identity.roles -eq 8) `
-    -Message 'The unified product identity is not the expected self-contained .NET 10 x64 contract.'
+    -Message 'The unified product does not declare a supported .NET 10 x64 deployment profile.'
 Assert-True -Condition (
     [string]$installerManifest.role -ceq 'product-installer' -and
     [string]$installerManifest.identity.deploymentMode -ceq 'signed-nsis-adjacent-product-installer' -and
@@ -219,15 +222,52 @@ Assert-True -Condition (
     @($iconModule[0].roles).Count -eq 0 -and
     @($semanticsModule[0].requires | Where-Object { $_ -clike 'assets.*' }).Count -eq 0) `
     -Message 'Optional file/icon modules became required, lost state preservation, or acquired runtime roles.'
+$rolePaths = @{}
 foreach ($role in $catalog.roles) {
     $relative = [string]$role.relativePath
+    $rolePaths.Add([string]$role.role, $relative)
     Assert-True -Condition (-not [IO.Path]::IsPathRooted($relative) -and
         $relative -notmatch '(^|[\\/])\.\.([\\/]|$)' -and
         (Test-Path -LiteralPath (Join-Path $unified $relative) -PathType Leaf)) `
         -Message "Catalog role '$($role.role)' is absent or escapes the product root."
 }
 
-$starterRoot = Join-Path $unified 'bin\semantics\behavior-packs'
+$expectedPaths = @{
+    launcher='PegasusCortex.exe'; mcp='PegasusCortex.Semantics.exe'; host='PegasusCortex.Host.exe'
+    service='PegasusCortex.ExecutionService.exe'; pao='pao.exe'; setup='PegasusCortex.Setup.exe'
+    'process-host'='Pegasus.AgentOps.ProcessHost.exe'; 'ui-host'='Pegasus.AgentOps.UiHost.exe'
+}
+if (-not $flat) {
+    $expectedPaths.mcp = 'bin/semantics/PegasusCortex.exe'
+    $expectedPaths.host = 'bin/host/PegasusCortex.Host.exe'
+    $expectedPaths.service = 'bin/service/PegasusCortex.ExecutionService.exe'
+    $expectedPaths['process-host'] = 'bin/host/Pegasus.AgentOps.ProcessHost.exe'
+    $expectedPaths['ui-host'] = 'bin/ui/Pegasus.AgentOps.UiHost.exe'
+    if ($rolePaths.pao -ceq 'bin/pao.exe') {
+        $expectedPaths.pao = 'bin/pao.exe'
+        $expectedPaths.setup = 'installer/PegasusCortex.Setup.exe'
+    }
+}
+foreach ($name in $expectedRoles) {
+    Assert-True -Condition ($rolePaths[$name] -ceq $expectedPaths[$name]) -Message "Unexpected $name path for the declared deployment."
+    if (-not $flat) { continue }
+    $stem = [IO.Path]::GetFileNameWithoutExtension($rolePaths[$name])
+    $entry = Join-Path $unified $stem
+    $runtime = (Get-Content -LiteralPath "$entry.runtimeconfig.json" -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 32).runtimeOptions
+    $deps = Get-Content -LiteralPath "$entry.deps.json" -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 100
+    $frameworks = if ($null -ne $runtime.PSObject.Properties['frameworks']) { $runtime.frameworks } else { $runtime.framework }
+    $required = @('Microsoft.NETCore.App')
+    if ($name -cin 'host','mcp','service') { $required += 'Microsoft.AspNetCore.App' }
+    if ($name -cin 'host','setup','ui-host') { $required += 'Microsoft.WindowsDesktop.App' }
+    Assert-True -Condition (
+        [Reflection.AssemblyName]::GetAssemblyName("$entry.dll").Name -ceq $stem -and
+        $runtime.tfm -ceq 'net10.0' -and $null -eq $runtime.PSObject.Properties['includedFrameworks'] -and
+        (($frameworks.name | Sort-Object) -join ',') -ceq (($required | Sort-Object) -join ',') -and
+        @($frameworks | Where-Object { $_.version -cnotmatch '^10\.0\.\d+$' }).Count -eq 0 -and
+        $deps.runtimeTarget.name -ceq '.NETCoreApp,Version=v10.0/win-x64') -Message "Invalid framework-dependent Cortex $name entry."
+}
+$semanticsDirectory = Split-Path -Parent (Join-Path $unified $rolePaths.mcp)
+$starterRoot = Join-Path $semanticsDirectory 'behavior-packs'
 $starter = Get-CanonicalJson -Path (Join-Path $starterRoot 'starter-corpus.json')
 $recordFiles = @(Get-ChildItem -LiteralPath $starterRoot -Recurse -File -Filter '*.record.md')
 Assert-True -Condition (
@@ -255,10 +295,10 @@ Assert-True -Condition (
     @($starterRecordIds | Where-Object { $_ -clike 'guide.cerebral.*' }).Count -eq 0) `
     -Message 'The modular Cerebral and Windows shared knowledge packs are absent, duplicated, or retain superseded identities.'
 Assert-True -Condition (
-    (Test-Path -LiteralPath (Join-Path $unified 'bin\semantics\guidance\pegasus-cortex-agents.v2.md') -PathType Leaf) -and
-    (Test-Path -LiteralPath (Join-Path $unified 'bin\semantics\guidance\pegasus-cortex-pao.v1.md') -PathType Leaf)) `
+    (Test-Path -LiteralPath (Join-Path $semanticsDirectory 'guidance\pegasus-cortex-agents.v2.md') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $semanticsDirectory 'guidance\pegasus-cortex-pao.v1.md') -PathType Leaf)) `
     -Message 'The managed Cortex and PAO guidance fragments are absent.'
-$packagedGuidance = Get-Content -LiteralPath (Join-Path $unified 'bin\semantics\guidance\pegasus-cortex-agents.v2.md') -Raw -Encoding UTF8
+$packagedGuidance = Get-Content -LiteralPath (Join-Path $semanticsDirectory 'guidance\pegasus-cortex-agents.v2.md') -Raw -Encoding UTF8
 Assert-True -Condition ($packagedGuidance.StartsWith("## Pegasus Cortex continuity`n", [StringComparison]::Ordinal) -and
     $packagedGuidance.TrimEnd().EndsWith('End of Pegasus Cortex continuity', [StringComparison]::Ordinal) -and
     -not $packagedGuidance.Contains('PEGASUS:CORTEX:MANAGED', [StringComparison]::Ordinal)) `
@@ -266,8 +306,8 @@ Assert-True -Condition ($packagedGuidance.StartsWith("## Pegasus Cortex continui
 
 $requiredFiles = @(
     'PegasusCortex.exe',
-    'pao.exe',
-    'PegasusCortex.Setup.exe',
+    $rolePaths.pao,
+    $rolePaths.setup,
     'docs\STARTER_PROGRAMMING_TENETS.txt',
     'docs\PAO_WINDOWS_REGISTRY.md',
     'docs\PAO_PROCESS_THREADS.md',
@@ -285,7 +325,7 @@ Assert-True -Condition ($null -ne $outerSignature.SignerCertificate -and
     $outerSignature.SignerCertificate.Thumbprint -ceq $installerVerification.PublisherThumbprint) `
     -Message 'The NSIS installer does not carry the pinned publisher Authenticode signature.'
 
-$setup = Join-Path $unified 'PegasusCortex.Setup.exe'
+$setup = Join-Path $unified $rolePaths.setup
 $catalogRun = Invoke-CortexBuildProcess -Executable $setup `
     -Arguments @('validate-catalog', $catalogPath) -WorkingDirectory $unified -TimeoutSeconds 120
 Assert-True -Condition ($catalogRun.ExitCode -eq 0) `
@@ -305,7 +345,7 @@ Assert-True -Condition ($packageReceipt.ok -and [int]$packageReceipt.files -eq @
 
 # Read-only discovery from the shipping PAO image; this never issues a certificate
 # operation or connects to a product host.
-$packagedPao = Join-Path $unified 'pao.exe'
+$packagedPao = Join-Path $unified $rolePaths.pao
 foreach ($action in @('certificate_issue_server', 'certificate_store_bind_server')) {
     $helpRun = Invoke-CortexBuildProcess -Executable $packagedPao `
         -Arguments @('help', $action) -WorkingDirectory $unified -TimeoutSeconds 30
@@ -356,7 +396,8 @@ Import-Module (Join-Path $repositoryRoot 'tools\windows-installer\PegasusWindows
 $definition = Read-PegasusInstallerDefinition -Path (Join-Path $repositoryRoot 'deploy\x64\windows-installer.json')
 $definition.releaseVersion = $ReleaseVersion
 $definition.fileVersion = [string]$version.fileVersion
-$definition.launchPath = 'PegasusCortex.exe'
+$definition.launchPath = $rolePaths.launcher
+$definition.setupPath = $rolePaths.setup
 $generatedSource = New-PegasusWindowsInstallerSource -Definition $definition -ProductDirectory $unified
 $requiredBuilderFragments = @(
     'RequestExecutionLevel admin',

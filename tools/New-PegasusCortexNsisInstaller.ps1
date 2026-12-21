@@ -11,9 +11,15 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-# Do not allow the prior adjacent-payload producer to create a public installer
-# while its protected native successor remains incomplete and unqualified.
-throw 'Cortex installer production is held: the protected installer bootstrap is incomplete and not yet qualified.'
+# Production remains closed while the complete signed kit is exercised.
+# Keep qualification out of the release output and never recycle an old stage.
+$sourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (!$CreateOnly -or !$OutputRoot -or
+    [IO.Path]::GetFullPath($OutputRoot) -ine (Join-Path $sourceRoot 'artifacts\release\installer-candidate') -or
+    ($ProjectRoot -and [IO.Path]::GetFullPath($ProjectRoot) -ine $sourceRoot) -or
+    ($ProductPackageRoot -and [IO.Path]::GetFullPath($ProductPackageRoot) -ine (Join-Path $sourceRoot 'artifacts\release\unified'))) {
+    throw 'Production is held. Only a fresh local installer-candidate from the signed unified product is supported.'
+}
 . (Join-Path $PSScriptRoot 'CortexBuildWorkspace.ps1')
 
 function Get-Sha256 {
@@ -73,6 +79,9 @@ if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
 }
 $releaseBoundary = Join-Path $root 'artifacts\release'
 $output = Assert-CortexBuildPath -Path $OutputRoot -Boundary $releaseBoundary
+if ([IO.Path]::GetDirectoryName($output) -ine $releaseBoundary -or (Test-Path -LiteralPath $output)) {
+    throw 'The installer needs a fresh output directory directly under artifacts/release.'
+}
 if ($product -eq $output -or $product.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase) -or
     $output.StartsWith($product + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Installer output must be separate from its admitted product input.'
@@ -85,7 +94,7 @@ if ($staging -eq $output -or $output.StartsWith($staging + '\', [StringCompariso
     $staging.StartsWith($product + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'The owned installer staging directory must be separate from the product and public output.'
 }
-$workspace=if($CreateOnly){Enter-CortexBuildWorkspace -ProjectRoot $root -CreateOnlyName ('pao-maintenance-installer-'+$releaseVersion)}else{Enter-CortexBuildWorkspace -ProjectRoot $root -PreserveExisting}
+$workspace = Enter-CortexBuildWorkspace -ProjectRoot $root -CreateOnlyName 'installer-candidate'
 try {
 if (Test-Path -LiteralPath $staging) { throw 'An earlier installer staging directory exists; inspect it before cleanup.' }
 New-Item -ItemType Directory -Path $staging -ErrorAction Stop | Out-Null
@@ -180,13 +189,9 @@ Write-Json -Path (Join-Path $package 'installer-contract.v7.json') -Value ([orde
     -PublisherThumbprint $PublisherThumbprint -RootThumbprint $RootThumbprint | Out-Null
 & (Join-Path $root 'tools\signing\Protect-PegasusPackageManifest.ps1') `
     -PackageRoot $package -PublisherThumbprint $PublisherThumbprint -Provider $Provider | Out-Null
-$verification = & (Join-Path $root 'tools\signing\Test-PegasusSignedPackage.ps1') `
-    -PackageRoot $package -Role product-installer -ReleaseVersion $releaseVersion
-
-# A successful staging verification is not publication. Do not clear or move
-# the existing public release until a shared reviewed commit/rollback seam is
-# implemented and this separate hold is deliberately removed.
-throw 'Cortex installer publication is held: staged replacement commit is not yet qualified.'
+. (Join-Path $PSScriptRoot 'CortexInstallerPublication.ps1')
+$verification = Publish-CortexInstallerStage -Stage $package -Destination $output -ReleaseVersion $releaseVersion `
+    -CompanionManifestSha256 $productVerification.ManifestSha256 -CompanionSignatureSha256 $productVerification.SignatureSha256
 
 [pscustomobject]@{
     InstallerRoot = $output
