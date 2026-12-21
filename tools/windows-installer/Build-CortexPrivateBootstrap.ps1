@@ -44,14 +44,14 @@ if (-not $productAdmission.Valid -or
     throw 'The private bootstrap product does not match the pinned release publisher.'
 }
 
-# These identify the source generation used by the prepared fixture; they do
-# not assert that the fixture was run or that the generation was qualified.
+# Bind the exact source inputs required for the next protected-load fixture.
+# The updated launch environment and allocation guard need fresh qualification.
 $fixtureInputs = [ordered]@{
-    'tools/windows-installer/native/ProtectedStage.cpp' = '7c1564d7997c8976150bc8c5b3377f5a3c015940aab45ff9f6040eae0d8acd93'
+    'tools/windows-installer/native/ProtectedStage.cpp' = '66af9616d91f72beeb541a3721ce25045439b44e1460f1d7fb50aa739103eda3'
     'tools/windows-installer/native/ProtectedStage.h' = 'a178c560c907b5558d3f7df84b45ed8784669eb6d5ce5113882e854e27ba6ecf'
     'tools/windows-installer/native/ResourceFile.cpp' = '378bad4b59f9f9cfb2da6644a26641b1ec3254662036903ca2a3ebf934ec4f8f'
     'tools/windows-installer/native/ResourceFile.h' = '2ba68d037717b63317e7fc9f2b0b5a48bc81520f290bbb333ff193389576ef26'
-    'tools/windows-installer/native/ChildLaunch.cpp' = '181394e11b139ba26c05866e8493e927ad665059b181083298a5d1e0ed297e8d'
+    'tools/windows-installer/native/ChildLaunch.cpp' = 'e8d0e003ab45e8cc22a2b0f42be4c7b95d5a6b5cb8afb30e2615feeb0885f196'
     'tools/windows-installer/native/ChildLaunch.h' = 'e902a2986dc8d224bd460f7da8748b5fd76c6e6abaa49411f4b32ac7bd629dbe'
 }
 foreach ($relative in $fixtureInputs.Keys) {
@@ -61,7 +61,7 @@ foreach ($relative in $fixtureInputs.Keys) {
 }
 $shared = Join-Path $root 'third_party\SharedInstallerBootstrap\v1'
 $manifestPath = Join-Path $shared 'source-manifest.v1.json'
-if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne '5c848617f9a68b9b71bd441d687c1e71fc24ea0ca04188839a216d2e68e37984') {
+if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'd74b80a796c96c33f5cf35273c93da882ce3e14bbdca2b5e538e57b34212ff89') {
     throw 'The shared bootstrap source manifest differs from its reviewed snapshot.'
 }
 foreach ($item in @(

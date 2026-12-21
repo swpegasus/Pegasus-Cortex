@@ -10,6 +10,7 @@
 namespace {
 [[noreturn]] void fail() { throw std::runtime_error("protected stage admission failed"); }
 struct LocalDescriptor { PSECURITY_DESCRIPTOR value{}; ~LocalDescriptor() { if (value) LocalFree(value); } };
+struct KnownFolderBuffer { PWSTR value{}; ~KnownFolderBuffer() { if (value) CoTaskMemFree(value); } };
 
 void checkParentSecurity(HANDLE directory) {
     PSECURITY_DESCRIPTOR security = nullptr;
@@ -104,10 +105,11 @@ void ProtectedStage::holdDirectory(const std::wstring& path, bool allowOwnedClea
 ProtectedStage::ProtectedStage() {
     bool stageCreated = false;
     try {
-        PWSTR known = nullptr;
-        if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, KF_FLAG_DEFAULT, nullptr, &known)) || !known) fail();
-        const std::wstring parent(known);
-        CoTaskMemFree(known);
+        // The API may allocate on failure, and constructing the string may
+        // throw. Keep its allocation owned across both failure boundaries.
+        KnownFolderBuffer known;
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, KF_FLAG_DEFAULT, nullptr, &known.value)) || !known.value) fail();
+        const std::wstring parent(known.value);
         if (parent.size() < 3 || parent[1] != L':' || parent[2] != L'\\' || parent.back() == L'\\') fail();
         holdDirectory(parent.substr(0, 3));
         // Pin each existing parent component; do not follow a substituted link.

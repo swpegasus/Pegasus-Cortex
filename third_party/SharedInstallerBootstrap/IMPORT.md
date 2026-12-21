@@ -1,12 +1,14 @@
 # Shared installer bootstrap source snapshot
 
 The `v1` directory is an exact source snapshot of Cerebral's
-`tools/SharedInstallerBootstrap/v1`, version `1.0.1-source`. It includes the
+`tools/SharedInstallerBootstrap/v1`, version `1.0.1-source`, from commit
+`10f599ae3b7b8ba6647fbc804944ad438cd6d091`. The refreshed handoff reads the
+fixed-size Windows elevation value directly. It includes the
 upstream license and provenance without modification. Cortex builds must use
 this local snapshot, not a sibling checkout.
 
 The SHA-256 of `v1/source-manifest.v1.json` is
-`5c848617f9a68b9b71bd441d687c1e71fc24ea0ca04188839a216d2e68e37984`.
+`d74b80a796c96c33f5cf35273c93da882ce3e14bbdca2b5e538e57b34212ff89`.
 The SHA-256 of `v1/PROVENANCE.md` is
 `1c5a24bca42bb8b76369f1633e40c5a50c61d8bf068ca02c46eded1f8af7cec6`;
 the SHA-256 of `v1/LICENSE` is
